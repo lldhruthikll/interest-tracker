@@ -39,12 +39,12 @@ function withEarlier(base, earlierLabel, duePaise, totalPaise) {
 
 function reminderText({ payerName, unitName, categoryName, period, duePaise, unpaidPaise }) {
   const word = dueWord(categoryName);
-  const base = `Hi ${payerName}, your ${monthLabel(period)} ${word} of ${inr(duePaise)} for ${unitName} is due today.`;
+  const base = `Hi ${payerName.trim()}, your ${monthLabel(period)} ${word} of ${inr(duePaise)} for ${unitName} is due today.`;
   return withEarlier(base, word === 'rent' ? 'rent' : 'payments', duePaise, unpaidPaise);
 }
 
 function lendingText({ borrowerName, period, duePaise, pendingPaise }) {
-  const base = `Hi ${borrowerName}, your ${monthLabel(period)} interest of ${inr(duePaise)} is due today.`;
+  const base = `Hi ${borrowerName.trim()}, your ${monthLabel(period)} interest of ${inr(duePaise)} is due today.`;
   return withEarlier(base, 'interest', duePaise, pendingPaise);
 }
 

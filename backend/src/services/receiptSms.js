@@ -20,7 +20,7 @@ function list(items) {
 // cleared: [{ label, paise, full }] (this payment's share per month); due: [{ label, paise }] (still unpaid, oldest first)
 function receiptText({ name, amountPaise, date, unitName, interest, cleared, due, creditPaise }) {
   const day = `${Number(date.slice(8, 10))} ${monthLabel(date.slice(0, 7))}`;
-  const lines = [`Hi ${name}, received ${inr(amountPaise)}${interest ? ' interest' : ''}${unitName ? ` for ${unitName}` : ''} on ${day}.`];
+  const lines = [`Hi ${name.trim()}, received ${inr(amountPaise)}${interest ? ' interest' : ''}${unitName ? ` for ${unitName}` : ''} on ${day}.`];
   const full = cleared.filter((c) => c.full);
   const part = cleared.filter((c) => !c.full);
   if (full.length) lines.push(`Cleared: ${list(full)}.`);

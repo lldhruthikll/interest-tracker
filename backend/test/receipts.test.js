@@ -6,6 +6,7 @@ const jwt = require('jsonwebtoken');
 const prisma = require('../src/config/db');
 const smsPush = require('../src/lib/smsPush');
 const { receiptText } = require('../src/services/receiptSms');
+const { reminderText, lendingText } = require('../src/controllers/reminderController');
 const { resetDb, startServer, api } = require('./helpers');
 
 test('receiptText: cleared, part paid, still due, total', () => {
@@ -36,6 +37,14 @@ test('receiptText: lists at most 6 months, total still counts all; a payment tha
     + 'Still due: M1 Rs 1, M2 Rs 1, M3 Rs 1, M4 Rs 1, M5 Rs 1, M6 Rs 1, +1 more month.\nTotal left: Rs 7.');
   assert.equal(receiptText({ name: 'A', amountPaise: 50, date: '2026-01-31', unitName: 'U', cleared: [], due: [], creditPaise: 50 }),
     'Hi A, received Rs 0.5 for U on 31 Jan 2026.\nRs 0.5 kept for coming months.\nNothing due now.');
+});
+
+test('names saved with stray spaces read cleanly in every text', () => {
+  assert.match(receiptText({ name: ' Dhruthik ', amountPaise: 100, date: '2026-11-16', interest: true, cleared: [], due: [], creditPaise: 100 }),
+    /^Hi Dhruthik, received/);
+  assert.match(lendingText({ borrowerName: 'Dhruthik ', period: '2026-11', duePaise: 100, pendingPaise: 100 }), /^Hi Dhruthik, your/);
+  assert.match(reminderText({ payerName: ' Ravi', unitName: 'A-1', categoryName: 'Rent', period: '2026-11', duePaise: 100, unpaidPaise: 100 }),
+    /^Hi Ravi, your/);
 });
 
 // ---- API: the three save paths ----
