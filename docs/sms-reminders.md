@@ -33,7 +33,7 @@ Total left: Rs 12,500.
 The SMS goes out from your own phone through the SMS Push Gateway app (`my_proj/android_in_app`, see its `SETUP.md`).
 
 ```
-cron-job.org 09:00 IST (GitHub Actions as late backup) ──POST /api/jobs/rent-reminders + X-Job-Key──▶ FinLedger API (Render)
+gateway phone's daily trigger, 09:00 IST (GitHub Actions as late backup) ──POST /api/jobs/rent-reminders + X-Job-Key──▶ FinLedger API (Render)
       ──signed push (FCM)──▶ phone running SMS Push Gateway ──SIM──▶ tenant
 ```
 
@@ -61,11 +61,12 @@ cron-job.org 09:00 IST (GitHub Actions as late backup) ──POST /api/jobs/rent
    - `FINLEDGER_API_URL` = `https://<render-host>/api`
    - `FINLEDGER_JOB_SECRET` = the same `JOB_SECRET`
 4. Push `main`. The workflow `.github/workflows/rent-reminders.yml` runs daily. **Actions → Rent reminders → Run workflow** runs it once by hand.
-5. **On-time scheduler (cron-job.org, free).** GitHub starts scheduled runs late: in November 2026 the 09:00 IST run started between 16:15 and 17:30 IST. cron-job.org does the 09:00 call, and GitHub stays on as a backup. Its later run sends nothing new because the phone drops repeats. Create two cron jobs, both with the time zone set to Asia/Kolkata:
-   - **Wake-up**, daily at 08:55: `GET https://<render-host>/health`. A sleeping Render instance can take up to a minute to wake, which is longer than cron-job.org waits for a response. A failed result for this job is expected.
-   - **Reminders**, daily at 09:00: `POST https://<render-host>/api/jobs/rent-reminders` with the request header `X-Job-Key: <JOB_SECRET>`. Turn on failure notifications for this job.
+5. **On-time trigger (the gateway phone).** GitHub starts scheduled runs late: in November 2026 the 09:00 IST run started between 16:15 and 17:30 IST. The SMS Push Gateway app (v1.1+) makes the 09:00 call itself. In the app, open **5 · Daily reminders** and fill in:
+   - **Job URL:** `https://<render-host>/api/jobs/rent-reminders`
+   - **Job key:** the `JOB_SECRET`
+   - **Time:** `09:00`
 
-   The job key goes only in the cron-job.org header field, never in git. If the key leaks, change `JOB_SECRET` on Render and update it in both cron-job.org and GitHub.
+   Then tap **Save** and **Run now** once to check. The last result shows on the screen. See `android_in_app/SETUP.md` §5. GitHub stays on as a backup. Its later run sends nothing new, because the phone drops repeats (same SMS id). If the key leaks, change `JOB_SECRET` on Render and update it in the app and in GitHub.
 
 ## Job output
 
@@ -81,6 +82,7 @@ The output is safe to keep in Actions logs: it holds no phone numbers or texts.
 
 ## Limits
 
-- GitHub can start scheduled runs hours late, so cron-job.org (step 5) is the on-time trigger. A sleeping Render instance takes up to a minute to wake. The GitHub workflow retries, and cron-job.org gets a wake-up call first.
+- GitHub can start scheduled runs hours late, so the gateway phone (step 5) is the on-time trigger. A sleeping Render instance takes up to a minute to wake. Both the phone and the GitHub workflow wait and retry.
+- If the phone is off or offline at 09:00, that day's reminders wait for GitHub's late run.
 - On a public repository, GitHub pauses scheduled workflows after 60 days without repository activity, and you have to re-enable them.
 - Reminders go out on the due date only. There are no "overdue" follow-ups yet.

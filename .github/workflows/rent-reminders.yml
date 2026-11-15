@@ -1,4 +1,4 @@
-# Backup for the daily SMS reminders (cron-job.org makes the on-time 09:00 call, see docs/sms-reminders.md): asks the FinLedger API to text tenants whose rent is due today.
+# Backup for the daily SMS reminders (the gateway phone makes the on-time 09:00 call, see docs/sms-reminders.md): asks the FinLedger API to text tenants whose rent is due today.
 # Repo secrets (Settings → Secrets and variables → Actions):
 #   FINLEDGER_API_URL     e.g. https://<render-host>/api   (no trailing slash)
 #   FINLEDGER_JOB_SECRET  same value as JOB_SECRET on the Render backend
