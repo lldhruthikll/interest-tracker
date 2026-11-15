@@ -2,6 +2,7 @@ const { allocatePaymentFIFO, applyPaymentFIFO } = require('../services/interestS
 const { toPaise, fromPaise, parseAmountPaise } = require('../lib/money');
 const { ValidationError, parseId } = require('../lib/errors');
 const { requireOwned } = require('../lib/ownerDb');
+const { sendReceipt } = require('../services/receiptSms');
 
 async function recordPayment(req, res) {
   const { borrowerId, loanId, amount, notes, paymentDate } = req.body;
@@ -26,6 +27,7 @@ async function recordPayment(req, res) {
     payment: result.payment,
     allocatedRecordsCount: result.allocations.length,
     remainingUnallocatedPayment: result.remainingPayment,
+    sms: await sendReceipt(req, 'loan', result.payment.id),
   });
 }
 

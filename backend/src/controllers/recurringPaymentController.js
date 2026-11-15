@@ -5,6 +5,7 @@ const { todayIST, toDateOnly, toDbDate, isValidDateStr } = require('../lib/dates
 const { requireOwned } = require('../lib/ownerDb');
 const { lockAgreement, syncAgreement, agreementBalances } = require('../services/recurringSync');
 const { linkRepayment } = require('./debtController');
+const { sendReceipt } = require('../services/receiptSms');
 
 const METHODS = ['CASH', 'UPI', 'BANK', 'CHEQUE']; // ADVANCE is created only by settlement
 
@@ -56,6 +57,7 @@ async function createPayment(req, res) {
     const payment = await tx.recurringPayment.create({ data: { ...data, agreementId: agreement.id } });
     return finish(tx, agreement.id, payment, repayTo ? await linkRepayment(tx, payment, repayTo) : null);
   });
+  out.sms = await sendReceipt(req, 'rent', out.payment.id); // after commit: a failed text never undoes the payment
   res.status(201).json(out);
 }
 

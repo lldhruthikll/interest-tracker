@@ -8,7 +8,8 @@ const { requireOwned } = require('../lib/ownerDb');
 const { syncAgreement, unitStatus, currentRate, agreementBalances, scheduleInput } = require('../services/recurringSync');
 
 // placeLabel '' = 2-level category (no top level): its units live in one hidden place the UI never shows.
-const CATEGORY = { name: 'text', placeLabel: 'opt', unitLabel: 'text', payerLabel: 'text', color: 'opt', archived: 'bool' };
+const CATEGORY = { name: 'text', placeLabel: 'opt', unitLabel: 'text', payerLabel: 'text', color: 'opt', archived: 'bool',
+  smsReminders: 'bool', smsReceipts: 'bool' };
 const PLACE = { name: 'text', address: 'opt', archived: 'bool' };
 const UNIT = { name: 'text', notes: 'opt', archived: 'bool' };
 

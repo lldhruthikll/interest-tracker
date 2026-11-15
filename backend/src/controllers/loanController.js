@@ -3,6 +3,7 @@ const { toPaise, fromPaise, parseAmountPaise } = require('../lib/money');
 const { todayIST, toDateOnly, toDbDate, isValidDateStr } = require('../lib/dates');
 const { ValidationError, NotFound, parseId } = require('../lib/errors');
 const { requireOwned } = require('../lib/ownerDb');
+const { sendReceipt } = require('../services/receiptSms');
 
 async function createLoan(req, res) {
   const { borrowerId, principal, monthlyInterest, startDate, notes } = req.body;
@@ -104,7 +105,7 @@ async function clearInterestRecord(req, res) {
   if (pendingPaise <= 0) throw new ValidationError('This record is already fully paid');
 
   // Allocate payment to clear this specific record
-  await req.db.$transaction(async (tx) => {
+  const payment = await req.db.$transaction(async (tx) => {
     const payment = await tx.payment.create({
       data: {
         borrowerId: record.loan.borrowerId,
@@ -130,9 +131,10 @@ async function clearInterestRecord(req, res) {
         amount: fromPaise(pendingPaise),
       },
     });
+    return payment;
   });
 
-  return res.json({ message: 'Due cleared successfully' });
+  return res.json({ message: 'Due cleared successfully', sms: await sendReceipt(req, 'loan', payment.id) });
 }
 
 module.exports = {

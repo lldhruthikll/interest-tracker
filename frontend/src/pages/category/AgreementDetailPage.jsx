@@ -191,7 +191,7 @@ export default function AgreementDetailPage() {
           {ended && <Row k="End date" v={formatAnyDate(a.endDate)} />}
           {a.notes && <Row k="Notes" v={a.notes} />}
         </dl>
-        <SmsToggle key={a.payer.id} checked={a.payer.smsReminders} label={`Send SMS reminders to ${a.payer.name}`}
+        <SmsToggle key={a.payer.id} checked={a.payer.smsReminders} label={`Send SMS reminders and receipts to ${a.payer.name}`}
           onSave={(v) => api.updatePayer(a.payer.id, { smsReminders: v })} />
       </Section>
 

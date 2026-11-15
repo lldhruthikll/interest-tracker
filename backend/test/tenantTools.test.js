@@ -77,8 +77,8 @@ test('SMS: previous balance shows as earlier unpaid, never as a due of its own',
   const r = await fetch(`${srv.url}/api/jobs/rent-reminders`, { method: 'POST', headers: { 'X-Job-Key': 'job-key' } });
   assert.equal(r.status, 200);
   assert.deepEqual(calls.map((c) => c.text).sort(), [
-    'Hi Ravi, your Jun 2026 rent of ₹3,000 for A-1 is due today. Earlier unpaid rent: ₹35,000. Total due: ₹38,000.',
-    'Hi Sita, your Jun 2026 rent of ₹3,000 for A-2 is due today. Earlier unpaid rent: ₹1,000. Total due: ₹4,000.',
+    'Hi Ravi, your Jun 2026 rent of Rs 3,000 for A-1 is due today. Earlier unpaid rent: Rs 35,000. Total due: Rs 38,000.',
+    'Hi Sita, your Jun 2026 rent of Rs 3,000 for A-2 is due today. Earlier unpaid rent: Rs 1,000. Total due: Rs 4,000.',
   ]);
 });
 

@@ -5,7 +5,7 @@ import { X, ChevronDown } from 'lucide-react';
 const cx = (...a) => a.filter(Boolean).join(' ');
 
 // Per-person SMS reminder tick box (tenant/regular or borrower). Saves on change; rolls back if the save fails.
-export function SmsToggle({ checked, onSave, label = 'Send SMS reminders' }) {
+export function SmsToggle({ checked, onSave, label = 'Send SMS reminders and receipts' }) {
   const [on, setOn] = useState(!!checked);
   const [error, setError] = useState('');
   const change = async (e) => {
@@ -19,6 +19,20 @@ export function SmsToggle({ checked, onSave, label = 'Send SMS reminders' }) {
       {label}
       {error && <span role="alert" className="font-bold text-ink">· {error}</span>}
     </label>
+  );
+}
+
+// A category's (or Lending's) two SMS switches. save(field, value) persists one of them.
+export function SmsSwitchesCard({ reminders, receipts, save }) {
+  return (
+    <Card className="space-y-3">
+      <h2 className="text-lg font-black">SMS</h2>
+      <SmsToggle checked={reminders} onSave={(v) => save('smsReminders', v)} label="Send due-date reminders" />
+      <SmsToggle checked={receipts} onSave={(v) => save('smsReceipts', v)} label="Send payment receipts" />
+      <p className="text-sm font-semibold text-muted">
+        Only while Settings → SMS reminders and receipts is on, and only to people whose own SMS box is ticked.
+      </p>
+    </Card>
   );
 }
 

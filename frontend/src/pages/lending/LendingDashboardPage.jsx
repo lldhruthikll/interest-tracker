@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { UserPlus, IndianRupee } from 'lucide-react';
 import { api } from '../../api/client';
-import { Button, Card, StatCard, StatusPill, Select, Table, Loading, ErrorNote, PageHeader } from '../../components/ui';
+import { Button, Card, StatCard, StatusPill, Select, Table, Loading, ErrorNote, PageHeader, SmsSwitchesCard } from '../../components/ui';
 import NotificationBanner from '../../components/NotificationBanner';
 import PaymentModal from '../../components/PaymentModal';
 import BorrowerFormModal from '../../components/BorrowerFormModal';
@@ -155,10 +155,22 @@ export default function LendingDashboardPage() {
         onMonthChange={setAnalyticsMonth}
       />
 
+      <LendingSms />
+
       <PaymentModal isOpen={isPaymentModalOpen} onClose={() => setIsPaymentModalOpen(false)} onSuccess={fetchDashboardData} initialBorrowerId={selectedBorrowerForPayment} />
       <BorrowerFormModal isOpen={isBorrowerModalOpen} onClose={() => setIsBorrowerModalOpen(false)} onSuccess={fetchDashboardData} />
     </div>
   );
+}
+
+// Lending is not a category: its two SMS switches live on the owner's profile.
+const LENDING_FIELD = { smsReminders: 'lendingSmsReminders', smsReceipts: 'lendingSmsReceipts' };
+function LendingSms() {
+  const [p, setP] = useState(null);
+  useEffect(() => { api.getProfile().then(setP).catch(() => {}); }, []);
+  if (!p) return null;
+  return <SmsSwitchesCard reminders={p.lendingSmsReminders} receipts={p.lendingSmsReceipts}
+    save={(field, v) => api.updatePreferences({ [LENDING_FIELD[field]]: v })} />;
 }
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];

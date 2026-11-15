@@ -2,6 +2,20 @@ import { todayIST } from '../lib/format';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
 
+// SMS receipt status after a payment is saved. The payment modals close on save, so it shows briefly
+// in a corner. Nothing when the account has SMS off.
+function showSms(res) {
+  const s = res?.sms;
+  if (!s || s.status === 'off') return res;
+  const el = document.createElement('p');
+  el.setAttribute('role', 'status');
+  el.className = 'glass-pop fixed bottom-4 right-4 z-50 max-w-sm rounded-2xl px-4 py-3 text-sm font-semibold text-ink';
+  el.textContent = s.status === 'sent' ? 'SMS receipt sent' : `SMS ${s.status === 'skipped' ? 'not sent' : 'failed'}: ${s.reason}`;
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), s.status === 'sent' ? 4000 : 10000);
+  return res;
+}
+
 export async function apiFetch(endpoint, options = {}) {
   const token = localStorage.getItem('token');
 
@@ -107,7 +121,7 @@ export const api = {
   addAdvance: (id, d) => apiFetch(`/agreements/${id}/advance`, { method: 'POST', body: JSON.stringify(d) }),
   previewMoveOut: (id, d) => apiFetch(`/agreements/${id}/move-out/preview`, { method: 'POST', body: JSON.stringify(d) }),
   moveOut: (id, d) => apiFetch(`/agreements/${id}/move-out`, { method: 'POST', body: JSON.stringify(d) }),
-  createRecurringPayment: (d) => apiFetch('/recurring-payments', { method: 'POST', body: JSON.stringify(d) }),
+  createRecurringPayment: (d) => apiFetch('/recurring-payments', { method: 'POST', body: JSON.stringify(d) }).then(showSms),
   updateRecurringPayment: (id, d) => apiFetch(`/recurring-payments/${id}`, { method: 'PUT', body: JSON.stringify(d) }),
   deleteRecurringPayment: (id) => apiFetch(`/recurring-payments/${id}`, { method: 'DELETE' }),
   getPortalMe: () => apiFetch('/portal/me'),
@@ -136,10 +150,10 @@ export const api = {
   deleteLoan: (id) => apiFetch(`/loans/${id}`, { method: 'DELETE' }),
 
   clearInterestRecord: (id) =>
-    apiFetch(`/interest-records/${id}/clear`, { method: 'PUT' }),
+    apiFetch(`/interest-records/${id}/clear`, { method: 'PUT' }).then(showSms),
 
   recordPayment: (data) =>
-    apiFetch('/payments', { method: 'POST', body: JSON.stringify(data) }),
+    apiFetch('/payments', { method: 'POST', body: JSON.stringify(data) }).then(showSms),
   getPayments: (params = '') => apiFetch(`/payments${params}`),
   updatePayment: (id, data) =>
     apiFetch(`/payments/${id}`, { method: 'PUT', body: JSON.stringify(data) }),

@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../../api/client';
 import { refreshCategories } from '../../components/AppShell';
-import { Button, Card, Field, Loading, ErrorNote, PageHeader } from '../../components/ui';
+import { Button, Card, Field, Loading, ErrorNote, PageHeader, SmsSwitchesCard } from '../../components/ui';
 import useCategory from './useCategory';
 
 export default function CategorySettingsPage() {
@@ -55,6 +55,8 @@ export default function CategorySettingsPage() {
           <Button type="submit">Save changes</Button>
         </form>
       </Card>
+      <SmsSwitchesCard key={cat.id} reminders={cat.smsReminders} receipts={cat.smsReceipts}
+        save={(field, v) => api.updateCategory(cat.id, { [field]: v })} />
       <Card className="space-y-3">
         <h2 className="text-lg font-black">Archive or delete</h2>
         <p className="text-sm font-semibold text-muted">Archiving hides the category from the sidebar and the Overview; data is kept. Delete works only if no tenant was ever moved in under it; it removes the category with its empty groups and units.</p>

@@ -94,7 +94,7 @@ export default function PayerDetailPage() {
       <PageHeader title={p.name} sub={[p.phone, p.notes].filter(Boolean).join(' · ')}>
         <Link className="btn" to="/payers">Back</Link>
       </PageHeader>
-      <SmsToggle key={p.id} checked={p.smsReminders} label={`Send SMS due-date reminders to ${p.name}`}
+      <SmsToggle key={p.id} checked={p.smsReminders} label={`Send SMS reminders and receipts to ${p.name}`}
         onSave={(v) => api.updatePayer(p.id, { smsReminders: v })} />
       <Table columns={cols} rows={p.agreements} empty="No agreements yet." />
       <EditPayerCard key={`${p.name}|${p.phone}|${p.notes}`} payer={p} reload={load} />

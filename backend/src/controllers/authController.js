@@ -2,7 +2,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const prisma = require('../config/db');
 const { JWT_SECRET, loginLimiter } = require('../middleware/auth');
-const { ValidationError, HttpError } = require('../lib/errors');
+const { ValidationError, HttpError, fields } = require('../lib/errors');
 
 // Compared against when the user is missing/inactive so response time doesn't reveal account existence.
 const DUMMY_HASH = bcrypt.hashSync('timing-equaliser', 10);
@@ -33,7 +33,8 @@ async function login(req, res) {
 async function getProfile(req, res) {
   const user = await prisma.user.findUnique({
     where: { id: req.user.id },
-    select: { id: true, username: true, name: true, role: true, mustChangePassword: true, smsReminders: true, createdAt: true },
+    select: { id: true, username: true, name: true, role: true, mustChangePassword: true, smsReminders: true,
+      lendingSmsReminders: true, lendingSmsReceipts: true, createdAt: true },
   });
   res.json(user);
 }
@@ -54,12 +55,14 @@ async function changePassword(req, res) {
   res.json({ ok: true });
 }
 
-// Owner-only (mounted under the ADMIN/MEMBER routes). Today: the SMS rent reminder switch.
+// Owner-only (mounted under the ADMIN/MEMBER routes): the SMS master switch and Lending's two SMS switches.
+// Any subset; the response echoes the fields that were sent.
+const PREFS = { smsReminders: 'bool', lendingSmsReminders: 'bool', lendingSmsReceipts: 'bool' };
 async function updatePreferences(req, res) {
-  const { smsReminders } = req.body || {};
-  if (typeof smsReminders !== 'boolean') throw new ValidationError('smsReminders must be true or false');
-  const user = await prisma.user.update({ where: { id: req.user.id }, data: { smsReminders }, select: { smsReminders: true } });
-  res.json(user);
+  const data = fields(req.body, PREFS, true);
+  if (!Object.keys(data).length) throw new ValidationError(`Send one of ${Object.keys(PREFS).join(', ')}`);
+  const select = Object.fromEntries(Object.keys(data).map((k) => [k, true]));
+  res.json(await prisma.user.update({ where: { id: req.user.id }, data, select }));
 }
 
 module.exports = { login, getProfile, changePassword, updatePreferences };

@@ -9,17 +9,19 @@ datasource db {
 }
 
 model User {
-  id                 Int      @id @default(autoincrement())
-  username           String   @unique
-  password           String
-  name               String   @default("Admin")
-  createdAt          DateTime @default(now())
-  role               String   @default("MEMBER") // ADMIN, MEMBER, PAYER
-  active             Boolean  @default(true)
-  mustChangePassword Boolean  @default(false)
-  smsReminders       Boolean  @default(false) // text tenants on their due date via the SMS Push Gateway
-  payerId            Int?     @unique
-  payer              Payer?   @relation("PayerLogin", fields: [payerId], references: [id])
+  id                  Int      @id @default(autoincrement())
+  username            String   @unique
+  password            String
+  name                String   @default("Admin")
+  createdAt           DateTime @default(now())
+  role                String   @default("MEMBER") // ADMIN, MEMBER, PAYER
+  active              Boolean  @default(true)
+  mustChangePassword  Boolean  @default(false)
+  smsReminders        Boolean  @default(false) // text tenants on their due date via the SMS Push Gateway
+  lendingSmsReminders Boolean  @default(true) // Lending's own switches (Lending is not a Category); master switch above must be on too
+  lendingSmsReceipts  Boolean  @default(true)
+  payerId             Int?     @unique
+  payer               Payer?   @relation("PayerLogin", fields: [payerId], references: [id])
 
   borrowers          Borrower[]
   loans              Loan[]
@@ -128,17 +130,19 @@ model PaymentAllocation {
 }
 
 model Category {
-  id         Int      @id @default(autoincrement())
-  ownerId    Int
-  owner      User     @relation(fields: [ownerId], references: [id])
-  name       String
-  placeLabel String
-  unitLabel  String
-  payerLabel String
-  color      String?
-  archived   Boolean  @default(false)
-  places     Place[]
-  createdAt  DateTime @default(now())
+  id           Int      @id @default(autoincrement())
+  ownerId      Int
+  owner        User     @relation(fields: [ownerId], references: [id])
+  name         String
+  placeLabel   String
+  unitLabel    String
+  payerLabel   String
+  color        String?
+  archived     Boolean  @default(false)
+  smsReminders Boolean  @default(true) // due-date SMS for this category (account switch must also be on)
+  smsReceipts  Boolean  @default(true) // payment receipt SMS for this category
+  places       Place[]
+  createdAt    DateTime @default(now())
 
   @@index([ownerId])
 }

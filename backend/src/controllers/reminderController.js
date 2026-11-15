@@ -15,7 +15,7 @@ const smsPush = require('../lib/smsPush'); // called as smsPush.sendSms so tests
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const monthLabel = (period) => `${MONTHS[Number(period.slice(5, 7)) - 1]} ${period.slice(0, 4)}`;
-const inr = (paise) => `₹${(paise / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+const inr = (paise) => `Rs ${(paise / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 
 // Payer phones are free text. 10 digits (or 0 + 10) get the default country code; +<digits> is kept.
 function normalizePhone(raw, cc = process.env.SMS_DEFAULT_COUNTRY_CODE || '91') {
@@ -62,13 +62,14 @@ function checkJobKey(req) {
 
 // Today's unpaid dues for one owner (rent categories and lending), each with its SMS id, phone and text.
 // Syncs first so today's dues exist.
-async function dueToday(ownerId, today) {
+async function dueToday({ id: ownerId, lendingSmsReminders }, today) {
   return forOwner(ownerId).$transaction(async (tx) => {
     await syncOwner(tx);
     await syncAllActiveLoans(tx);
     const out = [];
     // the previous-balance due is not a month: it counts in "earlier unpaid", never as today's due
-    const dues = await tx.recurringDue.findMany({ where: { dueDate: toDbDate(today), period: { not: OPENING }, agreement: { status: 'ACTIVE' } },
+    const dues = await tx.recurringDue.findMany({ where: { dueDate: toDbDate(today), period: { not: OPENING },
+      agreement: { status: 'ACTIVE', unit: { place: { category: { smsReminders: true } } } } }, // category switch
       include: { agreement: { include: { payer: true, unit: { include: { place: { include: { category: true } } } } } } },
       orderBy: { id: 'asc' } });
     for (const d of dues) {
@@ -81,6 +82,7 @@ async function dueToday(ownerId, today) {
         text: reminderText({ payerName: payer.name, unitName: unit.name, categoryName: unit.place.category.name,
           period: d.period, duePaise, unpaidPaise }) });
     }
+    if (!lendingSmsReminders) return out; // Lending's switch
     const records = await tx.interestRecord.findMany({ where: { dueDate: toDbDate(today), loan: { status: 'ACTIVE' } },
       include: { loan: { include: { borrower: true } } }, orderBy: { id: 'asc' } });
     for (const r of records) {
@@ -106,9 +108,9 @@ async function rentReminders(req, res) {
   const today = todayIST();
   const out = { date: today, sent: 0, skipped: [], failed: [] };
   const owners = await prisma.user.findMany({ where: { smsReminders: true, active: true, role: { in: ['ADMIN', 'MEMBER'] } },
-    select: { id: true }, orderBy: { id: 'asc' } });
-  for (const { id: ownerId } of owners) {
-    for (const r of await dueToday(ownerId, today)) {
+    select: { id: true, lendingSmsReminders: true }, orderBy: { id: 'asc' } });
+  for (const owner of owners) {
+    for (const r of await dueToday(owner, today)) {
       if (r.off) { out.skipped.push({ ...r.ref, reason: 'reminders turned off for this person' }); continue; }
       const to = normalizePhone(r.phone);
       if (!to) { out.skipped.push({ ...r.ref, reason: 'phone number not usable' }); continue; }
@@ -123,4 +125,4 @@ async function rentReminders(req, res) {
   res.json(out);
 }
 
-module.exports = { rentReminders, normalizePhone, reminderText, lendingText };
+module.exports = { rentReminders, normalizePhone, reminderText, lendingText, smsConfig, monthLabel, inr };

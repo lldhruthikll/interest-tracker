@@ -120,7 +120,7 @@ export default function BorrowerDetailPage() {
             <p className="mt-1 font-semibold text-muted">{borrower.phone}{borrower.address ? ` • ${borrower.address}` : ''}</p>
             {borrower.notes && <p className="glass-in mt-2 inline-block rounded-xl px-3 py-1.5 text-sm font-semibold text-muted">Notes: {borrower.notes}</p>}
             <div className="mt-2">
-              <SmsToggle key={borrower.id} checked={borrower.smsReminders} label="Send SMS interest reminders"
+              <SmsToggle key={borrower.id} checked={borrower.smsReminders} label="Send SMS interest reminders and receipts"
                 onSave={(v) => api.updateBorrower(borrower.id, { smsReminders: v })} />
             </div>
           </div>

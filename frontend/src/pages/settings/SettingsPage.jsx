@@ -16,16 +16,19 @@ function SmsRemindersCard() {
   };
   return (
     <Card className="space-y-3">
-      <h2 className="text-lg font-black">SMS due-date reminders</h2>
+      <h2 className="text-lg font-black">SMS reminders and receipts</h2>
       <ErrorNote>{error}</ErrorNote>
       <label className="flex items-start gap-3 font-semibold">
         <input type="checkbox" className="mt-1 h-5 w-5 accent-current" checked={!!on} disabled={on === null} onChange={toggle} />
         <span>
-          Text my tenants and borrowers on their due date
+          Text my tenants and borrowers on their due date and when I record a payment
           <span className="block text-sm text-muted">
             Once a day (9:00 AM IST), each tenant or regular whose payment is due that day, and each borrower whose interest
             is due that day, gets an SMS with the amount due and their total still owed if it is more, as long as it isn't
-            fully paid. Sent from the phone running SMS Push Gateway, to the number on their record.
+            fully paid. When you record a payment, the person gets a receipt: which months it cleared and what is
+            still due, month by month. Sent from the phone running SMS Push Gateway, to the number on their record.
+            This is the master switch: each category (on its settings page) and Lending (on the Lending page) also has
+            its own reminder and receipt boxes.
           </span>
         </span>
       </label>
