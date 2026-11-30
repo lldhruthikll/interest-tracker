@@ -18,6 +18,7 @@
   --blob1: #d4d4d4; --blob1-o: 1; --blob2: #a3a3a3; --blob2-o: .5; --blob3: #e5e5e5; --blob3-o: 1;
   /* chart series (channel triplets) */
   --c1: 10 10 10; --c2: 115 115 115; --c3: 175 175 175; --c-grid: rgba(0,0,0,.1);
+  --tape: #f3f3f3;
 }
 [data-theme="dark"] {
   color-scheme: dark;
@@ -34,6 +35,7 @@
   /* opacities are lower than the mockup so secondary text keeps 4.5:1 over the blobs */
   --blob1: #525252; --blob1-o: .4; --blob2: #3f3f3f; --blob2-o: .5; --blob3: #737373; --blob3-o: .28;
   --c1: 250 250 250; --c2: 150 150 150; --c3: 90 90 90; --c-grid: rgba(255,255,255,.12);
+  --tape: #232323;
 }
 
 @layer base {
@@ -102,3 +104,17 @@
 
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-thumb { background: rgb(var(--ink) / .3); border-radius: 9999px; }
+
+@layer components {
+  /* Mark-paid adding-machine tape (components/MarkPaidTape.jsx) */
+  .tape-wrap { display: flex; flex-direction: column; align-items: center; cursor: ns-resize;
+    user-select: none; -webkit-user-select: none; touch-action: none; filter: drop-shadow(0 6px 10px rgba(0,0,0,.14)); }
+  .tape { width: min(86%, 250px); background: var(--tape); color: rgb(var(--ink)); padding: 18px 12px 12px; margin-bottom: -8px;
+    font: 500 12.5px/1.7 'IBM Plex Mono', ui-monospace, monospace; clip-path: polygon(0% 0,5% 8px,10% 0,15% 8px,20% 0,25% 8px,30% 0,35% 8px,40% 0,45% 8px,50% 0,55% 8px,60% 0,65% 8px,70% 0,75% 8px,80% 0,85% 8px,90% 0,95% 8px,100% 0,100% 100%,0 100%); }
+  .tape-group { overflow: hidden; }
+  .tape-line { display: flex; justify-content: space-between; gap: 8px; white-space: nowrap; }
+  .tape-line b { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .tape-hr { border-top: 1px dashed rgb(var(--ink) / .3); margin: 6px 0; }
+  .tape-machine { width: min(100%, 290px); height: 42px; border-radius: 12px 12px 16px 16px; background: rgb(var(--ink)); position: relative; z-index: 1; }
+  .tape-machine::before { content: ''; position: absolute; left: 18px; right: 18px; top: 8px; height: 3px; border-radius: 2px; background: rgb(var(--base)); opacity: .5; }
+}

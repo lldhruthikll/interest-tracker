@@ -149,8 +149,8 @@ export const api = {
     apiFetch(`/loans/${id}/status`, { method: 'PUT', body: JSON.stringify({ status }) }),
   deleteLoan: (id) => apiFetch(`/loans/${id}`, { method: 'DELETE' }),
 
-  clearInterestRecord: (id) =>
-    apiFetch(`/interest-records/${id}/clear`, { method: 'PUT' }).then(showSms),
+  clearInterestRecord: (id, amount) =>
+    apiFetch(`/interest-records/${id}/clear`, { method: 'PUT', ...(amount != null && { body: JSON.stringify({ amount }) }) }).then(showSms),
 
   recordPayment: (data) =>
     apiFetch('/payments', { method: 'POST', body: JSON.stringify(data) }).then(showSms),

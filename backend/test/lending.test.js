@@ -121,3 +121,21 @@ test('paid early: the money clears the coming months (last one part paid); delet
   assert.equal((await call(`/api/payments/${p.body.payment.id}`, 'DELETE')).status, 200);
   assert.deepEqual(view(await dues(borrowerId)), [['2026-05-10', 1000, 'PAID'], ['2026-06-10', 0, 'PENDING']]);
 });
+
+test('mark paid with an amount: part pays that month; extra goes oldest-first, then ahead; notes name the months', async () => {
+  const { borrowerId } = await newLoan('2026-04-10', 1000, '2026-06-20'); // May and June records
+  const [may, june] = await dues(borrowerId);
+  assert.equal((await call(`/api/interest-records/${june.id}/clear`, 'PUT', { amount: 400 })).status, 200);
+  assert.deepEqual((await dues(borrowerId)).map((x) => [x.due, x.paid, x.status]), [['2026-05-10', 0, 'PENDING'], ['2026-06-10', 400, 'PARTIALLY_PAID']]);
+
+  assert.equal((await call(`/api/interest-records/${may.id}/clear`, 'PUT', { amount: 2100 })).status, 200); // May 1000, June 600, July 500
+  assert.deepEqual((await dues(borrowerId)).map((x) => [x.due, x.paid, x.status]),
+    [['2026-05-10', 1000, 'PAID'], ['2026-06-10', 1000, 'PAID'], ['2026-07-10', 500, 'PARTIALLY_PAID']]);
+  const notes = (await prisma.payment.findMany({ orderBy: { id: 'asc' } })).map((p) => p.notes);
+  assert.deepEqual(notes, ['For: Jun 2026 (part)', 'For: May 2026, Jun 2026, Jul 2026 (part)']);
+
+  const july = (await dues(borrowerId))[2];
+  const zero = await call(`/api/interest-records/${july.id}/clear`, 'PUT', { amount: 0 });
+  assert.equal(zero.status, 400);
+  assert.doesNotMatch(JSON.stringify(zero.body), /already fully paid/);
+});

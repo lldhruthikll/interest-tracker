@@ -14,6 +14,12 @@ export function formatDate(s) {
   return `${d} ${MONTHS[m - 1]} ${y}`;
 }
 
+// 'YYYY-MM' plus n months.
+export function addMonths(p, n) {
+  const [y, m] = p.split('-').map(Number), t = y * 12 + m - 1 + n;
+  return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, '0')}`;
+}
+
 export function periodLabel(p) {
   if (!p) return '';
   if (p === '0000-00') return 'Previous balance'; // owed before the tenant was entered (backend OPENING)

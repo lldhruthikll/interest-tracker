@@ -1,9 +1,10 @@
-const { syncLoanInterestRecords, getDueDatesForLoan } = require('../services/interestService');
+const { syncLoanInterestRecords, getDueDatesForLoan, applyPaymentFIFO } = require('../services/interestService');
 const { toPaise, fromPaise, parseAmountPaise } = require('../lib/money');
 const { todayIST, toDateOnly, toDbDate, isValidDateStr } = require('../lib/dates');
 const { ValidationError, NotFound, parseId } = require('../lib/errors');
 const { requireOwned } = require('../lib/ownerDb');
 const { sendReceipt } = require('../services/receiptSms');
+const { monthLabel } = require('./reminderController');
 
 async function createLoan(req, res) {
   const { borrowerId, principal, monthlyInterest, startDate, notes } = req.body;
@@ -94,6 +95,8 @@ async function deleteLoan(req, res) {
   return res.json({ message: 'Loan deleted successfully' });
 }
 
+// "Mark paid" on one month. Body { amount } is optional (default: what is left on the month). The amount goes to
+// this month first; anything over its balance follows the normal order (oldest unpaid, then months ahead).
 async function clearInterestRecord(req, res) {
   const record = await req.db.interestRecord.findUnique({
     where: { id: parseId(req.params.id) },
@@ -103,38 +106,38 @@ async function clearInterestRecord(req, res) {
 
   const pendingPaise = toPaise(record.amount) - toPaise(record.paidAmount);
   if (pendingPaise <= 0) throw new ValidationError('This record is already fully paid');
+  const amountPaise = req.body?.amount != null ? parseAmountPaise(req.body.amount) : pendingPaise;
+  const take = Math.min(amountPaise, pendingPaise);
 
-  // Allocate payment to clear this specific record
   const payment = await req.db.$transaction(async (tx) => {
     const payment = await tx.payment.create({
       data: {
         borrowerId: record.loan.borrowerId,
         loanId: record.loanId,
-        amount: fromPaise(pendingPaise),
+        amount: fromPaise(amountPaise),
         paymentDate: new Date(),
-        notes: `Cleared due for ${record.periodName}`,
       },
     });
-
+    const newPaid = toPaise(record.paidAmount) + take;
     await tx.interestRecord.update({
       where: { id: record.id },
-      data: {
-        paidAmount: record.amount,
-        status: 'PAID',
-      },
+      data: { paidAmount: fromPaise(newPaid), status: newPaid >= toPaise(record.amount) ? 'PAID' : 'PARTIALLY_PAID' },
     });
-
     await tx.paymentAllocation.create({
-      data: {
-        paymentId: payment.id,
-        interestRecordId: record.id,
-        amount: fromPaise(pendingPaise),
-      },
+      data: { paymentId: payment.id, interestRecordId: record.id, amount: fromPaise(take) },
     });
-    return payment;
+    if (amountPaise > take) {
+      const { leftoverPaise } = await applyPaymentFIFO(tx, { paymentId: payment.id, borrowerId: record.loan.borrowerId, loanId: record.loanId, amountPaise: amountPaise - take });
+      // a closed loan has no months ahead: refuse rather than record money that lands nowhere
+      if (leftoverPaise > 0) throw new ValidationError(`Only ₹${((amountPaise - leftoverPaise) / 100).toLocaleString('en-IN')} can go to this loan's months`);
+    }
+    // notes name the months this payment paid, e.g. "For: Apr 2026, May 2026 (part)" (same wording as the app)
+    const allocs = await tx.paymentAllocation.findMany({ where: { paymentId: payment.id }, include: { interestRecord: true }, orderBy: { id: 'asc' } });
+    const months = allocs.map((a) => `${monthLabel(toDateOnly(a.interestRecord.dueDate).slice(0, 7))}${toPaise(a.interestRecord.paidAmount) < toPaise(a.interestRecord.amount) ? ' (part)' : ''}`);
+    return tx.payment.update({ where: { id: payment.id }, data: { notes: `For: ${months.join(', ')}` } });
   });
 
-  return res.json({ message: 'Due cleared successfully', sms: await sendReceipt(req, 'loan', payment.id) });
+  return res.json({ message: 'Payment recorded', sms: await sendReceipt(req, 'loan', payment.id) });
 }
 
 module.exports = {

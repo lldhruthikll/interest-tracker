@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { api } from '../../../api/client';
 import { Button, Modal, Field, Select, ErrorNote } from '../../../components/ui';
 import { formatINR, todayIST } from '../../../lib/format';
+import MarkPaidTape, { describe, stepFor } from '../../../components/MarkPaidTape';
 
 const METHODS = [['CASH', 'Cash'], ['UPI', 'UPI'], ['BANK', 'Bank'], ['CHEQUE', 'Cheque']].map(([value, label]) => ({ value, label }));
 
@@ -9,7 +10,8 @@ const METHODS = [['CASH', 'Cash'], ['UPI', 'UPI'], ['BANK', 'Bank'], ['CHEQUE', 
 // suggest: creditor id to pre-select for "paid to someone you owe" (else fetched with the agreement).
 // canRepay=false hides that question (ended agreements: their payments can't be edited later).
 // defaultAmount/note pre-fill a new payment ("Mark paid" on a month).
-export default function RecurringPaymentModal({ open, agreements = [], agreement, payment, unpaid, suggest, canRepay = true, defaultAmount, note, onClose, onDone }) {
+// months: [{period, due, paid}] in payment order shows the adding-machine tape ("Mark paid").
+export default function RecurringPaymentModal({ open, agreements = [], agreement, payment, unpaid, suggest, canRepay = true, defaultAmount, note, months, onClose, onDone }) {
   const [agId, setAgId] = useState(String(agreement?.id ?? agreements[0]?.id ?? ''));
   const [q, setQ] = useState('');
   const [f, setF] = useState({
@@ -73,6 +75,10 @@ export default function RecurringPaymentModal({ open, agreements = [], agreement
           </>
         )}
         {unpaidNow != null && <p className="glass-in rounded-2xl px-4 py-3 text-sm font-bold tabnum">Unpaid before this payment: {formatINR(unpaidNow)}</p>}
+        {months && <>
+          <MarkPaidTape months={months} amount={f.amount} onAmount={(a) => setF((x) => ({ ...x, amount: String(a) }))} step={stepFor(months[0].due)} />
+          <p className="text-sm font-bold text-muted" aria-live="polite">{describe(months, f.amount)}</p>
+        </>}
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Amount (₹)" type="number" min="0" step="0.01" required value={f.amount} onChange={set('amount')} />
           <Field label="Payment date" type="date" required max={todayIST()} value={f.paymentDate} onChange={set('paymentDate')} />

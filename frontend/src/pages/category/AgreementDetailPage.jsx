@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { api } from '../../api/client';
 import { Button, Card, Modal, Field, StatCard, StatusPill, Table, Loading, ErrorNote, PageHeader, SmsToggle } from '../../components/ui';
 import { formatINR, formatDate, formatAnyDate, periodLabel, todayIST } from '../../lib/format';
+import { tenantTapeMonths } from '../../lib/tape';
 import RecurringPaymentModal from './modals/RecurringPaymentModal';
 import RentChangeModal from './modals/RentChangeModal';
 import BillingModal from './modals/BillingModal';
@@ -244,7 +245,7 @@ export default function AgreementDetailPage() {
       </Section>
 
       {(modal === 'pay' || modal?.pay) && <RecurringPaymentModal open agreement={{ id: a.id, label }} unpaid={b.unpaidPaise / 100}
-        defaultAmount={modal?.pay && left(modal.pay)} note={modal?.pay && `${periodLabel(modal.pay.period)} paid`}
+        defaultAmount={modal?.pay && left(modal.pay)} months={modal?.pay && tenantTapeMonths(a, modal.pay)}
         suggest={a.suggestedCreditorId} canRepay={!ended} onClose={() => setModal(null)} onDone={done} />}
       {modal?.edit && <RecurringPaymentModal open agreement={{ id: a.id, label }} payment={modal.edit} onClose={() => setModal(null)} onDone={done} />}
       {modal === 'tenant' && <TenantModal payer={a.payer} label={cat.payerLabel} onClose={() => setModal(null)} onDone={done} />}
