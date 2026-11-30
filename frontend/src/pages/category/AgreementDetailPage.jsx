@@ -210,6 +210,11 @@ export default function AgreementDetailPage() {
       </Section>
 
       <Section title="Monthly dues">
+        {oldestUnpaid && <p className="flex flex-wrap items-center gap-3 text-sm font-semibold text-muted sm:hidden">
+          {/* phones: the table's Mark paid sits off-screen in its last column */}
+          <span>Oldest unpaid: <strong className="text-ink">{periodLabel(oldestUnpaid.period)}</strong> · {formatINR(left(oldestUnpaid))} left</span>
+          <button type="button" onClick={() => setModal({ pay: oldestUnpaid })} className="font-extrabold text-ink underline">Mark paid</button>
+        </p>}
         <Table columns={duesCols} rows={a.dues} empty="No dues yet." />
         {next && <p className="flex flex-wrap items-center gap-3 text-sm font-semibold text-muted">
           <span>Next: <strong className="text-ink">{periodLabel(next.period)}</strong> · due {formatDate(next.dueDate)} · {formatINR(next.amount)}</span>
