@@ -7,7 +7,7 @@
     "start": "node src/index.js",
     "dev": "node scripts/local.js node --watch src/index.js",
     "prisma:generate": "prisma generate",
-    "test": "node scripts/local.js --test node --test --test-concurrency=1 test/",
+    "test": "node scripts/local.js --test node --test --test-concurrency=1 test/*.test.js",
     "db:migrate": "node scripts/local.js npx prisma migrate dev",
     "db:test:reset": "node scripts/local.js --test npx prisma migrate reset --force --skip-seed",
     "db:status": "node scripts/local.js npx prisma migrate status",

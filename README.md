@@ -1,139 +1,169 @@
-# 💰 Interest Collection Manager
+# FinLedger
 
-A simple, fast, and modern web application built specifically for personal money lending businesses to manage borrowers, track active loans, automatically compute monthly interest due dates, process FIFO payments, and export Excel reports.
+A private ledger for money you collect every month: interest from loans you have given, rent from tenants, passes from parking regulars, and anything else billed at a fixed monthly amount. It also tracks money you owe. Several family members can each keep their own fully separate books, and tenants can get a read-only login to see what they owe.
 
----
-
-## 🌟 Key Features
-
-- **Single Admin Authentication**: Clean JWT login flow for the business owner.
-- **Borrower & Loan Directory**:
-  - Store borrower details (Name, Phone, Address, Notes).
-  - Track loans with Principal Amount, Monthly Interest Amount (entered manually), and Start Date.
-  - Automatic due date generation (e.g. Loan starting 15 March $\rightarrow$ interest due on the 15th of every month).
-- **Automated FIFO Payment Allocation**:
-  - When collecting payments, enter **only the payment amount**.
-  - System automatically pays the **oldest pending interest record first** (First-In, First-Out: April $\rightarrow$ May $\rightarrow$ June).
-- **Dashboard Analytics**:
-  - Interest Due Today
-  - Overdue Borrowers
-  - Upcoming Due Dates (Next 7 Days)
-  - Total Pending Interest
-  - Total Principal Lent
-  - Total Active Loans
-- **Visual Due Calendar**: Interactive monthly calendar with color-coded due statuses.
-- **Browser Notifications**: One-click Web Browser Notifications for payments due today.
-- **Instant Search**: Search by borrower name or phone number.
-- **Excel Reports Export**: Single-click export of complete pending ledgers, borrower summaries, and payment history to `.xlsx`.
+React + Vite frontend, Node.js + Express API, PostgreSQL through Prisma.
 
 ---
 
-## 🛠️ Technology Stack
+## Features
 
-- **Frontend**: React + Vite + Tailwind CSS (Optimized for **Vercel** deployment)
-- **Backend**: Node.js + Express (Optimized for **Render** web service deployment)
-- **Database & ORM**: Prisma ORM + PostgreSQL (**Neon PostgreSQL** compatible)
-- **Containerization**: Docker & Docker Compose
+### Lending
+- Borrowers and loans: principal, monthly interest, start date, notes / asset details (for example the security held).
+- Monthly interest records are created on each due date (a loan started on 15 March is due on the 15th of every month; 31st clamps to month end).
+- Payments are applied oldest month first. Edit or delete a payment and the months it paid are recalculated.
+- Close and reopen loans; Excel export of pending interest, borrower summaries and payment history.
+
+### Rent and other monthly income
+- Create a **category** per income source and name its parts, for example *Building / Shop / Tenant* or *Lot / Pass / Regular*. Categories can have one level (units only) or two (places and units).
+- **Agreements** link a tenant to a unit: move-in date, due day, billed in advance or in arrears, and how a part first or last month is charged (prorated, full or free).
+- Rent changes from a chosen month, previous balance carried in from before the app, advances (security deposits) held, and move-out settlement that applies, keeps or refunds the advance and refunds any credit.
+- Per-category dashboard (all places or one place): billed and received this month, pending, overdue, unit status.
+
+### Paying early and Mark paid
+- A payment made before the due date, or several months ahead, is applied to the right months straight away. Months it covers in full show as paid; for tenants, a part month stays as credit until its due date.
+- When every month so far is paid, the next month is offered with **Mark paid early**.
+- **Mark paid** opens an adding-machine tape that works out the month's sum (due, paid before, this payment, left) and carries any extra into the following months. Drag it, type the amount or use the arrow keys; part payments stay on that month as *Part paid*.
+- Each payment shows which months it paid, for example *For: Oct 2026 (part), Nov 2026*.
+
+### Money I owe
+- People you borrowed from, with borrowed and repaid entries. A tenant's rent can be passed straight on to someone you owe.
+
+### Across the app
+- **Overview** of every ledger: received, pending, overdue, money lent out, money you owe, and a 12-month chart.
+- **Calendar** of every due date, search by name, phone or unit, light and dark themes, layouts that work on phones.
+- **SMS** due-date reminders and payment receipts through an Android SMS gateway, with switches per account, category, Lending and person. See [docs/sms-reminders.md](docs/sms-reminders.md).
+
+### Accounts and privacy
+- Roles: **Admin** (manages family member logins), **Member** (own books) and **Payer** (tenant portal).
+- Every query is scoped to the signed-in owner: no one, the admin included, sees another member's data.
+- The tenant portal is read-only and shows only that tenant's units, dues, payments and advance.
 
 ---
 
-## 🚀 Quick Start (Local Development)
+## How payments are applied
+
+Example: rent of ₹7,500 is due on the 5th. September is paid and ₹2,000 of October is paid. Today is 1 December.
+
+| Payment | Result |
+|---|---|
+| ₹15,000 | October's ₹5,500 and November's ₹7,500 are cleared. The ₹2,000 left is credit for December. |
+| ₹30,000 more, before 5 December | December, January and February are marked paid at once (rent rose to ₹9,000 from January, so ₹6,500 stays as credit). |
+
+Loans work the same way, except that a part-paid month ahead is recorded on that month instead of as credit. Payments never apply beyond 120 months ahead.
+
+---
+
+## Tech stack
+
+| Part | Technology |
+|---|---|
+| Frontend | React 18, Vite 5, Tailwind CSS 3, React Router |
+| Backend | Node.js, Express 4, JWT auth |
+| Database | PostgreSQL with Prisma 5 (Neon in production) |
+| Hosting | Vercel (frontend), Render (backend) |
+| Scheduled job | GitHub Actions calls the reminder job at 09:00 IST (backup to the SMS gateway phone's own trigger) |
+
+## Project layout
+
+```
+backend/
+  prisma/            schema and migrations (deploy with `prisma migrate deploy`)
+  src/controllers/   HTTP handlers per area (lending, agreements, payments, overview, …)
+  src/services/      schedule, payment allocation, interest records, SMS receipts
+  src/lib/           dates (IST), money (integer paise), owner-scoped DB client
+  scripts/           local env loader, create-admin, snapshots, one-off fixes
+  test/              node:test suites against a local test database
+frontend/
+  src/pages/         screens per area (lending, category, overview, owe, payers, portal, settings)
+  src/components/    shared UI, payment dialogs, the Mark-paid tape
+  src/lib/           formatting, theme, tape arithmetic (+ `tape.check.js`)
+docs/                SMS reminders guide, design specs, cutover runbook
+```
+
+---
+
+## Local development
 
 ### Prerequisites
-- Node.js 18+
-- Local Postgres (Docker container `interest_db`, host port **5436**, user `postgres`)
+- Node.js 18 or newer
+- PostgreSQL on `localhost:5436` (the `docker-compose.yml` database service, or the `interest_db` container)
 
-### 1. Database & Backend Setup
+### Backend
 
-All local backend commands go through `scripts/local.js`, which loads `.env.local` (or `.env.test`) and refuses any non-local `DATABASE_URL`. The plain `backend/.env` is not used locally.
+Local backend commands go through `scripts/local.js`. It loads `.env.local` (or `.env.test` with `--test`) and refuses any database that is not on localhost, so tests can never touch production. The plain `backend/.env` is not used locally.
 
 ```bash
 cd backend
 npm install
-cp .env.local.example .env.local     # DATABASE_URL -> localhost:5436/finledger_v2
-cp .env.test.example .env.test       # DATABASE_URL -> localhost:5436/finledger_test
+cp .env.local.example .env.local      # dev database
+cp .env.test.example .env.test        # test database
 
-node scripts/local.js npx prisma migrate deploy   # create/upgrade the dev schema
-npm run db:test:reset                             # test schema
-node scripts/local.js node scripts/create-admin.js --username admin --password <8+ chars> --name Admin   # empty DB only
+node scripts/local.js npx prisma migrate deploy   # create or upgrade the dev schema
+npm run db:test:reset                             # create the test schema
+node scripts/local.js node scripts/create-admin.js --username admin --password <8+ chars> --name Admin
 npm run dev                                       # API on http://localhost:5000
-npm test                                          # full backend test suite
+npm test                                          # backend test suite
 ```
 
-There is no default admin account. On an empty database, create one with `create-admin.js`. On the existing production database the existing user becomes `ADMIN` through the migration.
+There is no default account: create the first admin with `create-admin.js` on an empty database.
 
----
-
-### 2. Frontend Setup
+### Frontend
 
 ```bash
 cd frontend
-
-# Install dependencies
 npm install
-
-# Start Vite development server
-npm run dev
+npm run dev        # http://localhost:3000, /api is proxied to localhost:5000
+npm test           # tape arithmetic checks
+npm run build
 ```
 
-Open `http://localhost:3000` in your browser.
+Leave `VITE_API_URL` unset for local work so requests go through the dev proxy. If `frontend/.env` sets it to the production API, the local app will read and write live data.
 
----
+### Docker Compose (local only)
 
-## 🐳 Docker Compose (local development only)
-
-The compose stack (PostgreSQL, Backend API, Nginx Frontend) is for local use, not production. It needs a `JWT_SECRET` from your shell or a repo-root `.env` (any random value; never reuse a production secret). The backend allows `CORS_ORIGIN=http://localhost:3000`. Run from the repo root:
+Runs PostgreSQL, the API and an Nginx-served frontend. It needs a `JWT_SECRET` in your shell or a repo-root `.env` (use a throwaway value, never a production secret).
 
 ```bash
 export JWT_SECRET="$(openssl rand -hex 32)"
 docker compose up --build -d
-docker compose exec backend npx prisma migrate deploy        # create/upgrade the schema (not run on start)
-docker compose exec backend node scripts/create-admin.js --username admin --password <8+ chars> --name Admin   # empty DB only
+docker compose exec backend npx prisma migrate deploy
+docker compose exec backend node scripts/create-admin.js --username admin --password <8+ chars> --name Admin
 ```
 
-- Frontend: `http://localhost:3000`
-- Backend API: `http://localhost:5000`
+Frontend on `http://localhost:3000`, API on `http://localhost:5000`.
 
 ---
 
-## ☁️ Deployment Instructions
+## Deployment
 
-### 1. Backend Deployment on Render
-1. Push this repository to GitHub/GitLab.
-2. Go to [Render Dashboard](https://dashboard.render.com/) and create a **Web Service**.
-3. Point to the `/backend` directory.
-4. Set Build Command: `npm install && npx prisma generate`
-5. Set Start Command: `node src/index.js` (migrations are not run on start; run them manually per `docs/superpowers/runbooks/2026-11-04-finledger-v2-cutover.md`)
-6. Add Environment Variables:
-   - `DATABASE_URL`: Your Neon PostgreSQL connection string (`postgresql://user:pass@ep-xyz.neon.tech/dbname?sslmode=require`)
-   - `JWT_SECRET`: A secure random secret string.
-   - `CORS_ORIGIN`: Your Vercel domain (comma-separated list allowed).
-   - `NODE_ENV`: `production`
+### Backend (Render web service)
+- Root directory: `backend`
+- Build command: `npm install && npx prisma generate`
+- Start command: `node src/index.js`
+- Migrations are **not** run on start. Run `npx prisma migrate deploy` against the production database when a release adds one (never `prisma db push`). See the [cutover runbook](docs/superpowers/runbooks/2026-11-04-finledger-v2-cutover.md).
 
-### 2. Frontend Deployment on Vercel
-1. Go to [Vercel Dashboard](https://vercel.com/) and create a **New Project**.
-2. Select the repository and set Framework Preset to **Vite**.
-3. Set Root Directory to `frontend`.
-4. Set Environment Variables:
-   - `VITE_API_URL`: `https://your-render-backend.onrender.com/api`
-5. Click **Deploy**.
+### Frontend (Vercel)
+- Root directory: `frontend`, framework preset **Vite**
+- Set `VITE_API_URL` to the backend URL ending in `/api`
+
+Deploy the backend before (or together with) the frontend when a release changes both.
+
+### Environment variables
+
+| Variable | Where | Purpose |
+|---|---|---|
+| `DATABASE_URL` | backend | PostgreSQL connection string |
+| `JWT_SECRET` | backend | Signs login tokens; use a long random value |
+| `CORS_ORIGIN` | backend | Allowed frontend origin(s), comma-separated |
+| `NODE_ENV` | backend | `production` on Render |
+| `PORT` | backend | Optional, defaults to 5000 |
+| `JOB_SECRET`, `SMS_*` | backend | Reminder job key and SMS gateway settings, see [docs/sms-reminders.md](docs/sms-reminders.md) |
+| `VITE_API_URL` | frontend | API base URL in production builds |
 
 ---
 
-## 🧮 How FIFO Interest Payment Allocation Works
-
-### Example Scenario
-- **Loan Start Date**: 15 March
-- **Monthly Interest**: ₹4,000
-
-Monthly records automatically created:
-- April: ₹4,000 Pending
-- May: ₹4,000 Pending
-- June: ₹4,000 Pending
-- **Total Pending Interest**: ₹12,000
-
-When borrower pays **₹8,000**:
-1. System checks pending records sorted by due date (`dueDate ASC`).
-2. April (₹4,000) $\rightarrow$ **Paid** (Remaining payment = ₹4,000)
-3. May (₹4,000) $\rightarrow$ **Paid** (Remaining payment = ₹0)
-4. June (₹4,000) $\rightarrow$ **Pending**
+## Documentation
+- [SMS reminders and receipts](docs/sms-reminders.md)
+- [FinLedger v2 design](docs/superpowers/specs/2026-11-04-finledger-v2-design.md) and [Money I owe design](docs/superpowers/specs/2026-11-07-money-i-owe-design.md)
+- [v2 cutover runbook](docs/superpowers/runbooks/2026-11-04-finledger-v2-cutover.md)
