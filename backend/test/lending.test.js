@@ -103,3 +103,20 @@ test('dashboard uses IST today: a due dated today is due today, not overdue/upco
   assert.equal(r.body.summary.overdueCount, 0);
   assert.equal(r.body.summary.upcomingCount, 0);
 });
+
+test('paid early: the money clears the coming months (last one part paid); delete removes months not due yet', async () => {
+  const { borrowerId } = await newLoan('2026-04-10', 1000, '2026-06-08'); // June interest due on the 10th
+  assert.equal((await call('/api/payments', 'POST', { borrowerId, amount: 1000 })).status, 201); // May
+  const p = await call('/api/payments', 'POST', { borrowerId, amount: 2500 });
+  assert.equal(p.status, 201);
+  assert.equal(p.body.remainingUnallocatedPayment, 0);
+  const view = (d) => d.map((x) => [x.due, x.paid, x.status]);
+  assert.deepEqual(view(await dues(borrowerId)), [['2026-05-10', 1000, 'PAID'], ['2026-06-10', 1000, 'PAID'],
+    ['2026-07-10', 1000, 'PAID'], ['2026-08-10', 500, 'PARTIALLY_PAID']]);
+
+  process.env.FAKE_TODAY = '2026-06-10'; // June's due date arrives: no duplicate record
+  assert.equal((await dues(borrowerId)).length, 4);
+
+  assert.equal((await call(`/api/payments/${p.body.payment.id}`, 'DELETE')).status, 200);
+  assert.deepEqual(view(await dues(borrowerId)), [['2026-05-10', 1000, 'PAID'], ['2026-06-10', 0, 'PENDING']]);
+});

@@ -3,7 +3,7 @@
 const { buildSchedule } = require('./schedule');
 const { planFifo } = require('./allocation');
 const { toPaise, fromPaise } = require('../lib/money');
-const { todayIST, toDateOnly, toDbDate, periodOf } = require('../lib/dates');
+const { todayIST, toDateOnly, toDbDate, periodOf, addMonths, clampDay } = require('../lib/dates');
 
 const sum = (rows, f = (r) => toPaise(r.amount)) => rows.reduce((s, r) => s + f(r), 0);
 
@@ -58,7 +58,36 @@ async function syncAgreement(db, agreementId, { until = todayIST(), materializeA
     const last = buildSchedule(input, null).pop()?.period ?? '';
     await db.recurringDue.deleteMany({ where: { agreementId, period: { gt: last } } });
   }
+  if (a.status === 'ACTIVE' && !materializeAll) await syncPaidAhead(db, input, until);
   await reallocate(db, agreementId);
+}
+
+// ponytail: rent paid early clears at most 120 months ahead; anything past that stays credit.
+const AHEAD_MONTHS = 120;
+
+// Paid early: materialize the coming months the money already covers in full, so an early payment clears
+// its month the day it comes in. A part-covered month stays credit until its due date, as before.
+// Months no longer covered (payment edited or deleted) are removed; they can't hold other money (FIFO).
+async function syncPaidAhead(db, a, until) {
+  const dues = await db.recurringDue.findMany({ where: { agreementId: a.id } });
+  const isAhead = (d) => toDateOnly(d.dueDate) > until;
+  const ahead = new Map(dues.filter(isAhead).map((d) => [d.period, d]));
+  let left = sum(await db.recurringPayment.findMany({ where: { agreementId: a.id } })) - sum(dues.filter((d) => !isAhead(d)));
+  const keep = new Set();
+  for (const s of buildSchedule(a, clampDay(addMonths(periodOf(until), AHEAD_MONTHS), 28))) {
+    if (s.dueDate <= until) continue;
+    if (s.amountPaise > left) break;
+    left -= s.amountPaise;
+    keep.add(s.period);
+    const d = ahead.get(s.period);
+    const data = { dueDate: toDbDate(s.dueDate), amount: fromPaise(s.amountPaise) };
+    if (!d) await db.recurringDue.create({ data: { ...data, agreementId: a.id, period: s.period } });
+    else if (toPaise(d.amount) !== s.amountPaise || toDateOnly(d.dueDate) !== s.dueDate) {
+      await db.recurringDue.update({ where: { id: d.id }, data });
+    }
+  }
+  const drop = [...ahead.values()].filter((d) => !keep.has(d.period)).map((d) => d.id);
+  if (drop.length) await db.recurringDue.deleteMany({ where: { id: { in: drop } } });
 }
 
 async function reallocate(db, agreementId) {

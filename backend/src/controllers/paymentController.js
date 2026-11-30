@@ -3,6 +3,7 @@ const { toPaise, fromPaise, parseAmountPaise } = require('../lib/money');
 const { ValidationError, parseId } = require('../lib/errors');
 const { requireOwned } = require('../lib/ownerDb');
 const { sendReceipt } = require('../services/receiptSms');
+const { todayIST, toDateOnly } = require('../lib/dates');
 
 async function recordPayment(req, res) {
   const { borrowerId, loanId, amount, notes, paymentDate } = req.body;
@@ -86,6 +87,11 @@ async function reversePaymentAllocations(paymentId, tx) {
     if (!interestRecord) continue;
 
     const newPaidPaise = otherAllocations.reduce((sum, a) => sum + toPaise(a.amount), 0);
+    // a month created early by a prepayment (not due yet) goes away again once no money is on it
+    if (newPaidPaise <= 0 && toDateOnly(interestRecord.dueDate) > todayIST()) {
+      await tx.interestRecord.delete({ where: { id: alloc.interestRecordId } });
+      continue;
+    }
     let newStatus;
     if (newPaidPaise <= 0) {
       newStatus = 'PENDING';

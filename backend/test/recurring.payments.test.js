@@ -149,3 +149,24 @@ test("B cannot pay, edit or delete on A's agreement", async () => {
   assert.equal((await pay('DELETE', `/${p.body.payment.id}`, undefined, tb)).status, 404);
   assert.equal(await prisma.recurringPayment.count(), 1);
 });
+
+test('paid early: covered coming months are created paid now; a part month stays credit; delete undoes it', async () => {
+  process.env.FAKE_TODAY = '2026-06-03'; // June rent is due on the 5th
+  const p = (amount) => pay('POST', '', { agreementId: agr.id, amount, paymentDate: '2026-06-03', method: 'UPI' });
+  assert.equal((await p(69000)).status, 201); // Mar–May
+  const r = await p(31000);
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.deepEqual((await dues()).at(-1), ['2026-06', 31000, 31000, 'PAID']);
+  assert.equal(r.body.balances.creditPaise, 0);
+
+  const big = await p(67000); // July + August in full, 5,000 kept as credit
+  assert.deepEqual((await dues()).slice(4), [['2026-07', 31000, 31000, 'PAID'], ['2026-08', 31000, 31000, 'PAID']]);
+  assert.equal(big.body.balances.creditPaise, 500000);
+
+  assert.equal((await pay('DELETE', `/${big.body.payment.id}`)).status, 200);
+  assert.deepEqual((await dues()).map((d) => d[0]), ['2026-03', '2026-04', '2026-05', '2026-06']);
+
+  process.env.FAKE_TODAY = '2026-06-05'; // due date arrives: same row, still paid
+  await sync('2026-06-05');
+  assert.deepEqual((await dues()).at(-1), ['2026-06', 31000, 31000, 'PAID']);
+});

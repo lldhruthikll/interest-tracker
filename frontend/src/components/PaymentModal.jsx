@@ -88,7 +88,7 @@ export default function PaymentModal({ isOpen, onClose, onSuccess, initialBorrow
         <InsetCard className="!p-4 text-sm font-semibold text-muted">
           {isEditMode
             ? <><strong className="text-ink">Editing payment:</strong> changing the amount will automatically reverse and redo the FIFO interest allocation.</>
-            : <><strong className="text-ink">FIFO payment allocation:</strong> the payment automatically pays off the oldest pending monthly interest records first.</>}
+            : <><strong className="text-ink">FIFO payment allocation:</strong> the payment automatically pays off the oldest pending monthly interest records first. Paid before the due date? Anything left clears the coming months.</>}
         </InsetCard>
 
         {!isEditMode && (

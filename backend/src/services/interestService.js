@@ -1,11 +1,20 @@
 const { toPaise, fromPaise } = require('../lib/money');
 const { todayIST, toDateOnly, toDbDate, periodOf, addMonths, clampDay, isValidDateStr } = require('../lib/dates');
-const { planFifo } = require('./allocation');
 
 const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December',
 ];
+
+// ponytail: an early payment clears at most 120 months ahead; anything past that stays unallocated as before.
+const AHEAD_MONTHS = 120;
+
+const recordData = (loan, due) => ({
+  loanId: loan.id,
+  dueDate: toDbDate(due),
+  periodName: `${MONTH_NAMES[Number(due.slice(5, 7)) - 1]} ${due.slice(0, 4)}`,
+  amount: loan.monthlyInterest,
+});
 
 /**
  * Due dates ('YYYY-MM-DD') for a loan from the month after start up to targetDateStr (inclusive).
@@ -40,16 +49,7 @@ async function syncLoanInterestRecords(db, loanId) {
 
   for (const due of getDueDatesForLoan(toDateOnly(loan.startDate), todayIST())) {
     if (existing.has(due)) continue;
-    await db.interestRecord.create({
-      data: {
-        loanId: loan.id,
-        dueDate: toDbDate(due),
-        periodName: `${MONTH_NAMES[Number(due.slice(5, 7)) - 1]} ${due.slice(0, 4)}`,
-        amount: loan.monthlyInterest,
-        paidAmount: 0,
-        status: 'PENDING',
-      },
-    });
+    await db.interestRecord.create({ data: recordData(loan, due) });
   }
 }
 
@@ -85,32 +85,45 @@ async function applyPaymentFIFO(tx, { paymentId, borrowerId, loanId, amountPaise
       status: { in: ['PENDING', 'PARTIALLY_PAID'] },
       loan: { borrowerId, ...(loanId ? { id: loanId } : {}) },
     },
-    orderBy: [{ dueDate: 'asc' }, { id: 'asc' }],
   });
 
-  const byId = new Map(pendingRecords.map((r) => [r.id, r]));
-  const plan = planFifo(
-    pendingRecords.map((r) => ({ id: r.id, amountPaise: toPaise(r.amount), paidPaise: toPaise(r.paidAmount) })),
-    amountPaise
-  );
+  // Paid early: months not on the ledger yet (after today, across the loans paid) take money too, in date order
+  // with the unpaid ones, so a gap can't open before a part-paid month ahead. They are created as they are reached.
+  const today = todayIST();
+  const horizon = clampDay(addMonths(periodOf(today), AHEAD_MONTHS), 28);
+  const loans = await tx.loan.findMany({
+    where: { borrowerId, status: 'ACTIVE', monthlyInterest: { gt: 0 }, ...(loanId ? { id: loanId } : {}) },
+    include: { interestRecords: { select: { dueDate: true } } },
+  });
+  const slots = [
+    ...pendingRecords.map((record) => ({ due: toDateOnly(record.dueDate), loanId: record.loanId, id: record.id, record })),
+    ...loans.flatMap((loan) => {
+      const have = new Set(loan.interestRecords.map((r) => toDateOnly(r.dueDate)));
+      return getDueDatesForLoan(toDateOnly(loan.startDate), horizon)
+        .filter((due) => due > today && !have.has(due)).map((due) => ({ due, loanId: loan.id, id: Infinity, loan }));
+    }),
+  ].sort((x, y) => x.due.localeCompare(y.due) || x.loanId - y.loanId || x.id - y.id);
 
+  let left = amountPaise;
   const allocations = [];
-  for (const { dueId, amountPaise: allocated } of plan.allocations) {
-    const record = byId.get(dueId);
-    const newPaid = toPaise(record.paidAmount) + allocated;
-    await tx.interestRecord.update({
-      where: { id: dueId },
-      data: {
-        paidAmount: fromPaise(newPaid),
-        status: newPaid >= toPaise(record.amount) ? 'PAID' : 'PARTIALLY_PAID',
-      },
-    });
+  for (const slot of slots) {
+    if (left <= 0) break;
+    let record = slot.record;
+    const amountDue = toPaise(record ? record.amount : slot.loan.monthlyInterest);
+    const take = Math.min(left, amountDue - (record ? toPaise(record.paidAmount) : 0));
+    if (take <= 0) continue;
+    const paid = (record ? toPaise(record.paidAmount) : 0) + take;
+    const data = { paidAmount: fromPaise(paid), status: paid >= amountDue ? 'PAID' : 'PARTIALLY_PAID' };
+    record = record
+      ? await tx.interestRecord.update({ where: { id: record.id }, data })
+      : await tx.interestRecord.create({ data: { ...recordData(slot.loan, slot.due), ...data } });
     allocations.push(await tx.paymentAllocation.create({
-      data: { paymentId, interestRecordId: dueId, amount: fromPaise(allocated) },
+      data: { paymentId, interestRecordId: record.id, amount: fromPaise(take) },
     }));
+    left -= take;
   }
 
-  return { allocations, leftoverPaise: plan.leftoverPaise };
+  return { allocations, leftoverPaise: left };
 }
 
 /**
