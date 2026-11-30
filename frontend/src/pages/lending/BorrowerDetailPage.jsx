@@ -157,6 +157,7 @@ export default function BorrowerDetailPage() {
                   <span>Start date: <strong className="text-ink">{formatDate(loan.startDate)}</strong></span>
                   <span>Due day: <strong className="text-ink">{loan.dueDay}th of every month</strong></span>
                 </p>
+                {loan.notes && <p className="glass-in mt-2 inline-block whitespace-pre-line rounded-xl px-3 py-1.5 text-sm font-semibold text-muted">Loan notes / asset details: {loan.notes}</p>}
               </div>
               <div className="flex shrink-0 flex-wrap items-center gap-2">
                 <Button variant="secondary" className="!px-3 !py-2 text-sm" onClick={() => { setLoanToEdit(loan); setIsLoanModalOpen(true); }}><Pencil size={14} /> Edit</Button>
