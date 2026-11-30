@@ -154,10 +154,13 @@ test('paid early: covered coming months are created paid now; a part month stays
   process.env.FAKE_TODAY = '2026-06-03'; // June rent is due on the 5th
   const p = (amount) => pay('POST', '', { agreementId: agr.id, amount, paymentDate: '2026-06-03', method: 'UPI' });
   assert.equal((await p(69000)).status, 201); // Mar–May
+  const next = async () => (await api(srv.url, `/api/agreements/${agr.id}`, { token: ta })).body.upcoming[0];
+  assert.deepEqual(await next(), { period: '2026-06', dueDate: '2026-06-05', amount: 31000 });
   const r = await p(31000);
   assert.equal(r.status, 201, JSON.stringify(r.body));
   assert.deepEqual((await dues()).at(-1), ['2026-06', 31000, 31000, 'PAID']);
   assert.equal(r.body.balances.creditPaise, 0);
+  assert.equal((await next()).period, '2026-07');
 
   const big = await p(67000); // July + August in full, 5,000 kept as credit
   assert.deepEqual((await dues()).slice(4), [['2026-07', 31000, 31000, 'PAID'], ['2026-08', 31000, 31000, 'PAID']]);
@@ -169,4 +172,11 @@ test('paid early: covered coming months are created paid now; a part month stays
   process.env.FAKE_TODAY = '2026-06-05'; // due date arrives: same row, still paid
   await sync('2026-06-05');
   assert.deepEqual((await dues()).at(-1), ['2026-06', 31000, 31000, 'PAID']);
+});
+
+test('upcoming months come from the schedule, so a rent change booked ahead shows at its new amount', async () => {
+  await db.rateChange.create({ data: { agreementId: agr.id, amount: 35000, effectiveFrom: '2026-08' } });
+  const r = await api(srv.url, `/api/agreements/${agr.id}`, { token: ta }); // today 2026-06-05: Mar–Jun on the ledger
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.upcoming.map((u) => [u.period, u.amount]), [['2026-07', 31000], ['2026-08', 35000], ['2026-09', 35000]]);
 });

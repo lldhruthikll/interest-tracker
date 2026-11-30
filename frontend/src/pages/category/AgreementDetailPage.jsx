@@ -121,6 +121,19 @@ export default function AgreementDetailPage() {
   // Payments always clear the oldest unpaid month first, so "Mark paid" sits only on that month.
   const left = (d) => Math.round((d.amount - d.paidAmount) * 100) / 100;
   const oldestUnpaid = a.dues.find((d) => left(d) > 0);
+  // Every month paid: offer the next one, less any credit already held for it.
+  const next = !ended && !oldestUnpaid && a.upcoming[0];
+  const payNext = () => setModal({ pay: { period: next.period, amount: Number(next.amount), paidAmount: b.creditPaise / 100 } });
+  // Which months a payment paid (allocations are rebuilt on every change, so this is always current).
+  const dueById = new Map(a.dues.map((d) => [d.id, d]));
+  const monthsOf = (p) => {
+    const parts = p.allocations.map((al) => ({ al, d: dueById.get(al.dueId) })).filter((x) => x.d)
+      .sort((x, y) => x.d.period.localeCompare(y.d.period))
+      .map(({ al, d }) => `${periodLabel(d.period)}${Number(al.amount) < Number(d.amount) ? ` (part, ${formatINR(al.amount)})` : ''}`);
+    const extra = Math.round((p.amount - p.allocations.reduce((s, al) => s + Number(al.amount), 0)) * 100) / 100;
+    if (extra > 0) parts.push(`${formatINR(extra)} kept as credit`);
+    return parts.join(', ');
+  };
 
   const del = async (p) => {
     if (!window.confirm('Delete this payment? This cannot be undone.')) return;
@@ -145,7 +158,7 @@ export default function AgreementDetailPage() {
     { key: 'date', header: 'Date', render: (p) => formatAnyDate(p.paymentDate) },
     { key: 'amount', header: 'Amount', align: 'right', render: (p) => formatINR(p.amount) },
     { key: 'method', header: 'Method', render: (p) => METHOD[p.method] || p.method },
-    { key: 'notes', header: 'Notes', render: (p) => p.notes || '' },
+    { key: 'notes', header: 'Notes', render: (p) => <>{p.notes}{monthsOf(p) && <span className="block text-sm font-semibold text-muted">For: {monthsOf(p)}</span>}</> },
     { key: 'owe', header: 'Paid to', render: (p) => (p.debtEntry
       ? <Link className="text-ink underline" to={`/owe/${p.debtEntry.creditor.id}`}>{p.debtEntry.creditor.name} ({formatINR(p.debtEntry.amount)})</Link> : '') },
     { key: 'act', header: '', render: (p) => (p.method === 'ADVANCE' || ended
@@ -195,7 +208,14 @@ export default function AgreementDetailPage() {
           onSave={(v) => api.updatePayer(a.payer.id, { smsReminders: v })} />
       </Section>
 
-      <Section title="Monthly dues"><Table columns={duesCols} rows={a.dues} empty="No dues yet." /></Section>
+      <Section title="Monthly dues">
+        <Table columns={duesCols} rows={a.dues} empty="No dues yet." />
+        {next && <p className="flex flex-wrap items-center gap-3 text-sm font-semibold text-muted">
+          <span>Next: <strong className="text-ink">{periodLabel(next.period)}</strong> · due {formatDate(next.dueDate)} · {formatINR(next.amount)}</span>
+          <button type="button" onClick={payNext} className="font-extrabold text-ink underline"
+            aria-label={`Mark ${periodLabel(next.period)} as paid early`}>Mark paid early</button>
+        </p>}
+      </Section>
       <Section title="Payments"><Table columns={payCols} rows={a.payments} empty="No payments yet." /></Section>
       {a.pastAgreements?.length > 0 && (
         <Section title={`Past tenants on this ${cat.unitLabel.toLowerCase()}`}>

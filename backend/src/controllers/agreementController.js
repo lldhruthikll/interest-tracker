@@ -5,7 +5,7 @@ const { parseAmountPaise, fromPaise } = require('../lib/money');
 const { todayIST, toDateOnly, toDbDate, isValidDateStr, periodOf, addMonths, clampDay } = require('../lib/dates');
 const { requireOwned } = require('../lib/ownerDb');
 const { buildSchedule } = require('../services/schedule');
-const { OPENING, lockAgreement, syncAgreement, reallocate, agreementBalances } = require('../services/recurringSync');
+const { OPENING, scheduleInput, lockAgreement, syncAgreement, reallocate, agreementBalances } = require('../services/recurringSync');
 const { suggestedCreditorId } = require('./debtController');
 
 const TIMINGS = ['IN_ADVANCE', 'IN_ARREARS'];
@@ -45,8 +45,19 @@ async function detail(tx, id) {
   const pastAgreements = await tx.agreement.findMany({ where: { unitId: a.unitId, id: { not: id } },
     orderBy: [{ startDate: 'desc' }, { id: 'desc' }],
     select: { id: true, payer: { select: { id: true, name: true } }, startDate: true, endDate: true, status: true } });
-  return { ...a, balances: await agreementBalances(tx, id), pastAgreements,
+  return { ...a, balances: await agreementBalances(tx, id), pastAgreements, upcoming: upcomingDues(a),
     suggestedCreditorId: await suggestedCreditorId(tx, a.payments[0]) };
+}
+
+// The next months not on the ledger yet, from the real schedule (so scheduled rent changes show): the first is
+// offered as "Mark paid early", all of them fill the Mark-paid tape. Empty once ended or past the end date.
+function upcomingDues(a, n = 3) {
+  if (a.status !== 'ACTIVE') return [];
+  const months = a.dues.map((d) => d.period).filter((p) => p !== OPENING);
+  const last = [periodOf(todayIST()), ...months].sort().pop();
+  // +5 months: an in-arrears month is due the month after it, and n of them must fit
+  return buildSchedule(scheduleInput(a), clampDay(addMonths(last, n + 2), 31)).filter((x) => x.period > (months.at(-1) ?? ''))
+    .slice(0, n).map((x) => ({ period: x.period, dueDate: x.dueDate, amount: x.amountPaise / 100 }));
 }
 
 // requireOwned (404), lock, then re-read so the status check sees the last committed writer.

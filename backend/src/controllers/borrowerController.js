@@ -1,6 +1,6 @@
 const { syncLoanInterestRecords } = require('../services/interestService');
 const { toPaise } = require('../lib/money');
-const { todayIST, toDbDate, periodOf, addMonths, clampDay } = require('../lib/dates');
+const { todayIST, toDbDate, toDateOnly, periodOf, addMonths, clampDay } = require('../lib/dates');
 const { parseId, ValidationError } = require('../lib/errors');
 
 // Next due date for a loan's due day, today (IST) counting as not yet passed.
@@ -154,8 +154,13 @@ async function getBorrowerById(req, res) {
       earliestNextDueDate = nextDue;
     }
 
+    // every month on the ledger is paid: offer the next one for "Mark paid early"
+    const last = loan.interestRecords.map((r) => toDateOnly(r.dueDate)).sort().pop() ?? toDateOnly(loan.startDate);
+    const upcoming = isLoanActive && pendingForLoan === 0 && clampDay(addMonths(periodOf(last), 1), Number(toDateOnly(loan.startDate).slice(8, 10)));
+
     return {
       ...loan,
+      upcomingDueDate: upcoming || null,
       pendingAmount: pendingForLoan / 100,
       nextDueDate: toDbDate(nextDue),
     };

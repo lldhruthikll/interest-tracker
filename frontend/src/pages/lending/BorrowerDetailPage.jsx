@@ -6,7 +6,7 @@ import { Button, Card, StatCard, StatusPill, Table, EmptyState, Loading, ErrorNo
 import LoanFormModal from '../../components/LoanFormModal';
 import PaymentModal from '../../components/PaymentModal';
 import BorrowerFormModal from '../../components/BorrowerFormModal';
-import { formatINR, formatDate, formatAnyDate } from '../../lib/format';
+import { formatINR, formatDate, formatAnyDate, periodLabel, todayIST } from '../../lib/format';
 
 export default function BorrowerDetailPage() {
   const { id } = useParams();
@@ -58,6 +58,13 @@ export default function BorrowerDetailPage() {
     act('Are you sure you want to delete this payment? Interest records will be reverted.', () => api.deletePayment(paymentId), 'Failed to delete payment');
   const handleClearInterestRecord = (rec) =>
     act(`Mark interest for ${rec.periodName} (${formatINR(rec.amount - rec.paidAmount)}) as paid / cleared?`, () => api.clearInterestRecord(rec.id), 'Failed to clear due record');
+  // Every month on the loan's ledger is paid: pay the next month now (it lands on that month as an early payment).
+  const handlePayEarly = (loan) => {
+    const label = periodLabel(loan.upcomingDueDate.slice(0, 7));
+    return act(`Mark interest for ${label} (${formatINR(loan.monthlyInterest)}) as paid early?`, () => api.recordPayment({
+      borrowerId: borrower.id, loanId: loan.id, amount: Number(loan.monthlyInterest), paymentDate: todayIST(),
+      notes: `For: ${label}` }), 'Failed to record payment');
+  };
   const handleDeleteBorrower = () =>
     act(`Delete borrower ${borrower.name}? This cannot be undone.`, () => api.deleteBorrower(borrower.id), 'Failed to delete borrower', () => navigate('/lending/borrowers'));
 
@@ -167,6 +174,10 @@ export default function BorrowerDetailPage() {
             </div>
             <h3 className="mb-3 text-sm font-extrabold text-muted">Monthly interest ledger (check to clear due)</h3>
             <Table columns={ledgerColumns()} rows={loan.interestRecords} empty="No monthly interest due yet." />
+            {loan.upcomingDueDate && <p className="mt-3 flex flex-wrap items-center gap-3 text-sm font-semibold text-muted">
+              <span>Next: <strong className="text-ink">{periodLabel(loan.upcomingDueDate.slice(0, 7))}</strong> · due {formatDate(loan.upcomingDueDate)} · {formatINR(loan.monthlyInterest)}</span>
+              <button type="button" onClick={() => handlePayEarly(loan)} className="font-extrabold text-ink underline">Mark paid early</button>
+            </p>}
           </Card>
         ))}
       </section>

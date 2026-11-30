@@ -107,6 +107,7 @@ test('dashboard uses IST today: a due dated today is due today, not overdue/upco
 test('paid early: the money clears the coming months (last one part paid); delete removes months not due yet', async () => {
   const { borrowerId } = await newLoan('2026-04-10', 1000, '2026-06-08'); // June interest due on the 10th
   assert.equal((await call('/api/payments', 'POST', { borrowerId, amount: 1000 })).status, 201); // May
+  assert.equal((await call(`/api/borrowers/${borrowerId}`, 'GET')).body.loans[0].upcomingDueDate, '2026-06-10');
   const p = await call('/api/payments', 'POST', { borrowerId, amount: 2500 });
   assert.equal(p.status, 201);
   assert.equal(p.body.remainingUnallocatedPayment, 0);
