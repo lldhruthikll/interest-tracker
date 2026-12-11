@@ -210,6 +210,20 @@ test('category export: Dues, Payments, Advances sheets', async () => {
   assert.deepEqual(sheet('Advances').map((p) => [p.Tenant, p.Type, p.Amount]), [['Sita', 'RECEIVED', 50000]]);
 });
 
+test('export all: Lending sheet + one sheet per category, names, amounts, notes; B sees none of A', async () => {
+  await A('PUT', `/borrowers/${ids.bor}`, { name: 'Lender-Borrower-A', phone: '1', notes: 'gold chain' });
+  await A('POST', '/categories', { name: 'Shops: [old]/new', unitLabel: 'Shop', payerLabel: 'Tenant' }, 201);
+  const wb = XLSX.read((await raw('/reports/all', ta)).buf);
+  assert.deepEqual(wb.SheetNames, ['Lending', 'Rent', 'Shops   old  new']);
+  const sheet = (n) => XLSX.utils.sheet_to_json(wb.Sheets[n]);
+  const [loan] = sheet('Lending');
+  assert.deepEqual([loan.Borrower, loan['Principal (₹)'], loan['Borrower Notes']], ['Lender-Borrower-A', 10000, 'gold chain']);
+  assert.deepEqual(sheet('Rent').map((r) => [r.Building, r.Shop, r.Tenant, r['Rent (₹)']]), [['Building A', 'A-1', 'Ravi', 7000], ['Building B', 'B-1', 'Sita', 3000]]);
+  const b = XLSX.read((await raw('/reports/all', tb)).buf);
+  assert.deepEqual(b.SheetNames, ['Lending']);
+  assert.deepEqual(XLSX.utils.sheet_to_json(b.Sheets.Lending), []);
+});
+
 test("carried: B's lending excel and payments list contain none of A's data", async () => {
   await B('POST', '/borrowers', { name: 'Own-B', phone: '2' }, 201);
   const r = await raw('/reports/excel', tb);

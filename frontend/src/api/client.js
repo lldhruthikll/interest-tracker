@@ -57,6 +57,17 @@ export async function apiFetch(endpoint, options = {}) {
   return response.json();
 }
 
+async function download(path, filename) {
+  const url = window.URL.createObjectURL(await apiFetch(path));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.URL.revokeObjectURL(url);
+}
+
 export const api = {
   login: (credentials) =>
     apiFetch('/auth/login', { method: 'POST', body: JSON.stringify(credentials) }),
@@ -93,17 +104,8 @@ export const api = {
     if (month) q.set('month', month);
     return apiFetch(`/categories/${id}/dashboard${q.toString() ? `?${q}` : ''}`);
   },
-  exportCategory: async (id, name) => {
-    const blob = await apiFetch(`/categories/${id}/export`);
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${name}_${todayIST()}.xlsx`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.URL.revokeObjectURL(url);
-  },
+  exportCategory: (id, name) => download(`/categories/${id}/export`, `${name}_${todayIST()}.xlsx`),
+  exportAll: () => download('/reports/all', `All_Categories_${todayIST()}.xlsx`),
   getPayers: (search = '') => apiFetch(`/payers${search ? `?search=${encodeURIComponent(search)}` : ''}`),
   getPayer: (id) => apiFetch(`/payers/${id}`),
   createPayer: (d) => apiFetch('/payers', { method: 'POST', body: JSON.stringify(d) }),
@@ -159,15 +161,5 @@ export const api = {
     apiFetch(`/payments/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
   deletePayment: (id) => apiFetch(`/payments/${id}`, { method: 'DELETE' }),
 
-  downloadExcelReport: async () => {
-    const blob = await apiFetch('/reports/excel');
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Interest_Report_${todayIST()}.xlsx`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.URL.revokeObjectURL(url);
-  },
+  downloadExcelReport: () => download('/reports/excel', `Interest_Report_${todayIST()}.xlsx`),
 };

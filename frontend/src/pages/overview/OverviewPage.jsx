@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../../api/client';
-import { Card, StatCard, Loading, ErrorNote, PageHeader } from '../../components/ui';
+import { Button, Card, StatCard, Loading, ErrorNote, PageHeader } from '../../components/ui';
 import { formatINR, formatDate, periodLabel } from '../../lib/format';
 
 // One fill per ledger: three greys, then the same greys with a hatch so adjacent series stay distinguishable.
@@ -165,6 +165,8 @@ function ItemList({ title, items, empty }) {
 export default function OverviewPage() {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
+  const [exportError, setExportError] = useState('');
+  const exportAll = async () => { setExportError(''); try { await api.exportAll(); } catch (e) { setExportError(e.message); } };
   useEffect(() => { api.getOverview().then(setData).catch((e) => setError(e.message)); }, []);
   if (error) return <ErrorNote>{error}</ErrorNote>;
   if (!data) return <Loading>Loading overview…</Loading>;
@@ -172,7 +174,10 @@ export default function OverviewPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Overview" sub={`All ledgers · ${periodLabel(data.month)}`} />
+      <PageHeader title="Overview" sub={`All ledgers · ${periodLabel(data.month)}`}>
+        <Button onClick={exportAll}>Export all</Button>
+      </PageHeader>
+      <ErrorNote>{exportError}</ErrorNote>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <StatCard label="Received" value={formatINR(totals.received)} note="Payments received this month" tone="paid" />

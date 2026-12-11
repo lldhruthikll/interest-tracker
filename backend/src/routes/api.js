@@ -127,5 +127,6 @@ router.delete('/debt-entries/:id', wrap(debtController.deleteEntry));
 
 // Reports
 router.get('/reports/excel', wrap(reportController.exportExcelReport));
+router.get('/reports/all', wrap(reportController.exportAll));
 
 module.exports = router;

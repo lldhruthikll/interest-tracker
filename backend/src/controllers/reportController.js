@@ -4,7 +4,7 @@ const { toPaise } = require('../lib/money');
 const { todayIST, istDate, toDateOnly } = require('../lib/dates');
 const { parseId } = require('../lib/errors');
 const { requireOwned } = require('../lib/ownerDb');
-const { syncCategory } = require('../services/recurringSync');
+const { syncCategory, currentRate } = require('../services/recurringSync');
 
 async function exportExcelReport(req, res) {
   await syncAllActiveLoans(req.db);
@@ -148,7 +148,40 @@ async function exportCategory(req, res) {
   res.send(XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }));
 }
 
+// Everyone in one workbook: a Lending sheet (one row per loan), then one sheet per category (one row per agreement).
+async function exportAll(req, res) {
+  const [loans, categories] = await Promise.all([
+    req.db.loan.findMany({ include: { borrower: true }, orderBy: [{ borrowerId: 'asc' }, { id: 'asc' }] }),
+    req.db.category.findMany({ orderBy: { id: 'asc' }, include: { places: { orderBy: { id: 'asc' }, include: { units: { orderBy: { id: 'asc' },
+      include: { agreements: { orderBy: { id: 'asc' }, include: { payer: true, rateChanges: true } } } } } } } }),
+  ]);
+  const wb = XLSX.utils.book_new();
+  const used = new Set();
+  const add = (name, rows) => {
+    // Excel: max 31 chars, no []:*?/\, unique (case-insensitive)
+    const base = name.replace(/[[\]:*?/\\]/g, ' ').trim().slice(0, 28) || 'Sheet';
+    let n = base;
+    for (let i = 2; used.has(n.toLowerCase()); i++) n = `${base} ${i}`;
+    used.add(n.toLowerCase());
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), n);
+  };
+  add('Lending', loans.map((l) => ({ Borrower: l.borrower.name, Phone: l.borrower.phone, 'Principal (₹)': Number(l.principal),
+    'Monthly Interest (₹)': Number(l.monthlyInterest), 'Start Date': toDateOnly(l.startDate), Status: l.status,
+    'Borrower Notes': l.borrower.notes || '', 'Loan Notes': l.notes || '' })));
+  for (const c of categories) {
+    add(c.name, c.places.flatMap((p) => p.units.flatMap((u) => u.agreements.map((a) => ({
+      ...(c.placeLabel && { [c.placeLabel]: p.name }), [c.unitLabel]: u.name, [c.payerLabel]: a.payer.name, Phone: a.payer.phone,
+      'Rent (₹)': currentRate(a.rateChanges), 'Start Date': toDateOnly(a.startDate), 'End Date': a.endDate ? toDateOnly(a.endDate) : '',
+      Status: a.status, [`${c.payerLabel} Notes`]: a.payer.notes || '', 'Agreement Notes': a.notes || '', [`${c.unitLabel} Notes`]: u.notes || '',
+    })))));
+  }
+  res.setHeader('Content-Type', XLSX_TYPE);
+  res.setHeader('Content-Disposition', `attachment; filename=All_Categories_${todayIST()}.xlsx`);
+  res.send(XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }));
+}
+
 module.exports = {
   exportExcelReport,
   exportCategory,
+  exportAll,
 };
