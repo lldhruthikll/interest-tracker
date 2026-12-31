@@ -183,6 +183,17 @@ async function getMonthlyAnalytics(req, res) {
     ORDER BY year, month
   `;
 
+  // Months not on the ledger yet (records are created on their due date, or when paid early) come from the
+  // schedule of active loans, up to the selected month: expected and pending, nothing collected.
+  const period = `${year}-${String(month).padStart(2, '0')}`;
+  const activeLoans = await req.db.loan.findMany({ where: { status: 'ACTIVE' },
+    include: { borrower: true, interestRecords: { select: { dueDate: true } } } });
+  const scheduled = activeLoans.flatMap((loan) => {
+    const have = new Set(loan.interestRecords.map((r) => toDateOnly(r.dueDate)));
+    return getDueDatesForLoan(toDateOnly(loan.startDate), clampDay(period, 31)).filter((due) => !have.has(due))
+      .map((due) => ({ loan, period: due.slice(0, 7), amount: loan.monthlyInterest, paidAmount: 0 }));
+  });
+
   // Build a full 12-month window (last 12 months from selected year/month)
   const monthlyTrend = [];
   for (let i = 11; i >= 0; i--) {
@@ -190,19 +201,18 @@ async function getMonthlyAnalytics(req, res) {
     const y = d.getFullYear();
     const m = d.getMonth() + 1;
     const found = trend.find((r) => r.year === y && r.month === m);
+    const ahead = scheduled.filter((r) => r.period === `${y}-${String(m).padStart(2, '0')}`).reduce((t, r) => t + toPaise(r.amount), 0) / 100;
     monthlyTrend.push({
       year: y,
       month: m,
       label: d.toLocaleString('default', { month: 'short', year: '2-digit' }),
-      totalExpected: found ? found.totalExpected : 0,
+      totalExpected: (found ? found.totalExpected : 0) + ahead,
       totalCollected: found ? found.totalCollected : 0,
-      totalPending: found ? found.totalPending : 0,
+      totalPending: (found ? found.totalPending : 0) + ahead,
     });
   }
 
   // --- Selected Month Summary ---
-  const period = `${year}-${String(month).padStart(2, '0')}`;
-
   const selectedRecords = await req.db.interestRecord.findMany({
     where: {
       dueDate: { gte: toDbDate(`${period}-01`), lte: toDbDate(clampDay(period, 31)) },
@@ -213,6 +223,7 @@ async function getMonthlyAnalytics(req, res) {
       },
     },
   });
+  selectedRecords.push(...scheduled.filter((r) => r.period === period));
 
   const sumPaise = (f) => selectedRecords.reduce((s, r) => s + f(r), 0);
   const selectedMonthSummary = {
