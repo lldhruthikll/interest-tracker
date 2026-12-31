@@ -161,4 +161,4 @@ async function deleteEntry(req, res) {
 }
 
 module.exports = { listCreditors, createCreditor, getCreditor, updateCreditor, deleteCreditor, addEntry, deleteEntry,
-  linkRepayment, suggestedCreditorId, debtSummary };
+  linkRepayment, suggestedCreditorId, debtSummary, dateParam };

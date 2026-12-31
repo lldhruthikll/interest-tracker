@@ -18,7 +18,8 @@ React + Vite frontend, Node.js + Express API, PostgreSQL through Prisma.
 - Create a **category** per income source and name its parts, for example *Building / Shop / Tenant* or *Lot / Pass / Regular*. Categories can have one level (units only) or two (places and units).
 - **Agreements** link a tenant to a unit: move-in date, due day, billed in advance or in arrears, and how a part first or last month is charged (prorated, full or free).
 - Rent changes from a chosen month, previous balance carried in from before the app, advances (security deposits) held, and move-out settlement that applies, keeps or refunds the advance and refunds any credit.
-- Per-category dashboard (all places or one place): billed and received this month, pending, overdue, unit status.
+- Per-category dashboard (all places or one place): billed and received this month, total collected to date, expenses, pending, overdue, unit status.
+- **Expenses** per category, for example a parking gate repair: amount, date, what it was spent on and, optionally, which place. They are shown beside the money collected and never reduce it.
 
 ### Paying early and Mark paid
 - A payment made before the due date, or several months ahead, is applied to the right months straight away. Months it covers in full show as paid; for tenants, a part month stays as credit until its due date.
@@ -30,7 +31,7 @@ React + Vite frontend, Node.js + Express API, PostgreSQL through Prisma.
 - People you borrowed from, with borrowed and repaid entries. A tenant's rent can be passed straight on to someone you owe.
 
 ### Across the app
-- **Overview** of every ledger: received, pending, overdue, money lent out, money you owe, and a 12-month chart.
+- **Overview** of every ledger: received, total collected to date, expenses, pending, overdue, money lent out, money you owe, and a 12-month chart.
 - **Calendar** of every due date, search by name, phone or unit, light and dark themes, layouts that work on phones.
 - **SMS** due-date reminders and payment receipts through an Android SMS gateway, with switches per account, category, Lending and person. See [docs/sms-reminders.md](docs/sms-reminders.md).
 

@@ -170,7 +170,7 @@ export default function OverviewPage() {
   useEffect(() => { api.getOverview().then(setData).catch((e) => setError(e.message)); }, []);
   if (error) return <ErrorNote>{error}</ErrorNote>;
   if (!data) return <Loading>Loading overview…</Loading>;
-  const { ledgers, totals, owedBack, trend, upcoming, overdueList, lentOut, debts } = data;
+  const { ledgers, totals, collectedTotal, expenses, owedBack, trend, upcoming, overdueList, lentOut, debts } = data;
 
   return (
     <div className="space-y-6">
@@ -181,6 +181,8 @@ export default function OverviewPage() {
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <StatCard label="Received" value={formatINR(totals.received)} note="Payments received this month" tone="paid" />
+        <StatCard label="Total collected" value={formatINR(collectedTotal)} note={`${formatINR(collectedTotal - expenses.total)} after expenses`} tone="paid" />
+        <StatCard label="Expenses" value={formatINR(expenses.total)} note={`${formatINR(expenses.thisMonth)} this month`} tone="partial" />
         <StatCard label="Pending" value={formatINR(totals.pending)} note="Due up to today, unpaid" tone="partial" />
         <StatCard label="Overdue" value={formatINR(totals.overdue)} note="Past due date, unpaid" tone="overdue" />
         <StatCard label="Owed back (not income)" value={formatINR(owedBack.advances + owedBack.credit)}

@@ -161,7 +161,8 @@ test('B sees nothing of A in overview, dashboard, calendar, export', async () =>
 
 test('category dashboard: stats, units, placeId filter', async () => {
   const d = await A('GET', `/categories/${ids.cat}/dashboard`);
-  assert.deepEqual(d.stats, { dueThisMonth: 10000, collectedThisMonth: 7000, advanceRetained: 0, pending: 3000, overdue: 3000,
+  assert.deepEqual(d.stats, { dueThisMonth: 10000, collectedThisMonth: 7000, collectedTotal: 7000,
+    expensesTotal: 0, expensesThisMonth: 0, advanceRetained: 0, pending: 3000, overdue: 3000,
     advancesHeld: 50000, credit: 0, occupied: 2, totalUnits: 3 });
   assert.deepEqual(d.places.map((p) => p.name), ['Building A', 'Building B']);
   assert.equal(d.category.name, 'Rent');

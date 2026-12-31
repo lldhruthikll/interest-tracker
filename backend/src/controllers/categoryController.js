@@ -3,6 +3,7 @@ const { HttpError, NotFound, parseId, fields } = require('../lib/errors');
 const { todayIST, toDateOnly, toDbDate, addMonths, clampDay } = require('../lib/dates');
 const { buildSchedule } = require('../services/schedule');
 const { monthParam } = require('./overviewController');
+const { listExpenses, expenseTotals } = require('./expenseController');
 const { parseAmountPaise, fromPaise, toPaise } = require('../lib/money');
 const { requireOwned } = require('../lib/ownerDb');
 const { syncAgreement, unitStatus, currentRate, agreementBalances, scheduleInput } = require('../services/recurringSync');
@@ -101,7 +102,14 @@ async function getDashboard(req, res) {
     }
     const kept = await tx.advanceEntry.findMany({ where: { type: 'RETAINED', agreement: { unit: inPlaces },
       date: { gte: toDbDate(`${month}-01`), lt: toDbDate(`${addMonths(month, 1)}-01`) } }, select: { amount: true } });
+    // all-time figures and expenses keep archived places' history (no place filter = the whole category)
+    const inScope = { categoryId: id, ...(placeId && { placeId }) };
+    const collectedAll = await tx.recurringAllocation.aggregate({ _sum: { amount: true },
+      where: { due: { agreement: { unit: { place: { categoryId: id, ...(placeId && { id: placeId }) } } } } } });
+    const spent = await expenseTotals(tx, inScope, month);
     const stats = {
+      collectedTotal: toPaise(collectedAll._sum.amount ?? 0) / 100,
+      expensesTotal: spent.total, expensesThisMonth: spent.thisMonth,
       dueThisMonth: dueMonth / 100,
       collectedThisMonth: collected.reduce((s, a) => s + toPaise(a.amount), 0) / 100,
       pending: sumUnpaid((d) => toDateOnly(d.dueDate) <= today) / 100,
@@ -109,7 +117,8 @@ async function getDashboard(req, res) {
       advanceRetained: kept.reduce((s, e) => s + toPaise(e.amount), 0) / 100,
       advancesHeld: advances / 100, credit: credit / 100,
       occupied: units.filter((u) => u.agreementId).length, totalUnits: units.length };
-    return { category, places: places.map((p) => ({ id: p.id, name: p.name })), stats, units };
+    return { category, places: places.map((p) => ({ id: p.id, name: p.name })), stats, units,
+      expenses: await listExpenses(tx, inScope) };
   }, { timeout: 30000 });
   res.json(out);
 }
@@ -135,12 +144,16 @@ async function updateCategory(req, res) {
   }));
 }
 
-// Delete is allowed only while nothing under it ever had a tenant: agreements carry dues and payments,
-// which must never disappear. Anything with history can be archived instead.
+// Delete is allowed only while nothing under it ever had a tenant or an expense: agreements carry dues and payments,
+// which must never disappear, and neither must money spent. Anything with history can be archived instead.
 async function refuseDeleteWithHistory(tx, unitWhere, label) {
   if (await tx.agreement.count({ where: { unit: unitWhere } })) {
     throw new HttpError(409, `${label} has tenant history (current or past); archive it instead`);
   }
+}
+
+async function refuseDeleteWithExpenses(tx, where, label) {
+  if (await tx.expense.count({ where })) throw new HttpError(409, `${label} has expenses; archive it instead`);
 }
 
 async function deleteCategory(req, res) {
@@ -148,6 +161,7 @@ async function deleteCategory(req, res) {
   await req.db.$transaction(async (tx) => {
     await requireOwned(tx, 'category', id);
     await refuseDeleteWithHistory(tx, { place: { categoryId: id } }, 'Category');
+    await refuseDeleteWithExpenses(tx, { categoryId: id }, 'Category');
     await tx.unit.deleteMany({ where: { place: { categoryId: id } } });
     await tx.place.deleteMany({ where: { categoryId: id } });
     await tx.category.delete({ where: { id } });
@@ -160,6 +174,7 @@ async function deletePlace(req, res) {
   await req.db.$transaction(async (tx) => {
     await requireOwned(tx, 'place', id);
     await refuseDeleteWithHistory(tx, { placeId: id }, 'This group');
+    await refuseDeleteWithExpenses(tx, { placeId: id }, 'This group');
     await tx.unit.deleteMany({ where: { placeId: id } });
     await tx.place.delete({ where: { id } });
   });

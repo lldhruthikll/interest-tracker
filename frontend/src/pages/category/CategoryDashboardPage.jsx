@@ -2,10 +2,11 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../../api/client';
 import { Button, Card, Chips, Field, StatCard, StatusPill, Table, Loading, ErrorNote, PageHeader } from '../../components/ui';
-import { formatINR, periodLabel, todayIST } from '../../lib/format';
+import { formatINR, formatDate, periodLabel, todayIST } from '../../lib/format';
 import useCategory from './useCategory';
 import MoveInModal from './modals/MoveInModal';
 import RecurringPaymentModal from './modals/RecurringPaymentModal';
+import ExpenseModal from './modals/ExpenseModal';
 
 const plural = (w) => (/(s|x|ch|sh)$/i.test(w) ? `${w}es` : /[^aeiou]y$/i.test(w) ? `${w.slice(0, -1)}ies` : `${w}s`);
 
@@ -20,6 +21,7 @@ export default function CategoryDashboardPage() {
   const [actionError, setActionError] = useState('');
   const [moveIn, setMoveIn] = useState(null); // {unitId?}
   const [paying, setPaying] = useState(false);
+  const [spending, setSpending] = useState(null); // {expense?}: add, or edit that expense
 
   useEffect(() => { setPlaceId(''); setData(null); }, [categoryId]);
   const live = useRef(0); // latest request wins; a stale response never overwrites newer data
@@ -33,10 +35,16 @@ export default function CategoryDashboardPage() {
 
   if (catError || error) return <ErrorNote>{catError || error}</ErrorNote>;
   if (!cat || !data) return <Loading />;
-  const { stats: s, units } = data;
+  const { stats: s, units, expenses } = data;
   const L = { place: cat.placeLabel, unit: cat.unitLabel, payer: cat.payerLabel };
   const refresh = () => { reloadCat(); return load(); };
   const exportXlsx = async () => { setActionError(''); try { await api.exportCategory(cat.id, cat.name.replace(/\s+/g, '_')); } catch (e) { setActionError(e.message); } };
+  const delExpense = async (e) => {
+    if (!window.confirm(`Delete "${e.description}" (${formatINR(e.amount)})? This cannot be undone.`)) return;
+    setActionError('');
+    try { await api.deleteExpense(e.id); await load(); } catch (err) { setActionError(err.message); }
+  };
+  const placeName = data.places.find((p) => String(p.id) === placeId)?.name;
   const activeUnits = units.filter((u) => u.agreementId);
   const needle = q.trim().toLowerCase();
   const shown = needle ? units.filter((u) => [u.unitName, u.placeName, u.payer?.name, u.payer?.phone]
@@ -58,6 +66,7 @@ export default function CategoryDashboardPage() {
         <Link className="btn" to={`/c/${cat.id}/manage`}>Manage {L.place || L.unit}</Link>
         <Link className="btn" to={`/c/${cat.id}/settings`}>Settings</Link>
         <Button onClick={exportXlsx}>Export</Button>
+        <Button onClick={() => setSpending({})}>+ Add expense</Button>
         <Button disabled={!activeUnits.length} onClick={() => setPaying(true)}>+ Record payment</Button>
       </PageHeader>
 
@@ -70,6 +79,9 @@ export default function CategoryDashboardPage() {
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <StatCard label="Received this month" value={formatINR(s.collectedThisMonth)} note={`of ${formatINR(s.dueThisMonth)} billed for ${periodLabel(todayIST().slice(0, 7)).slice(0, 3)}`} tone="paid" />
+        <StatCard label="Total collected" value={formatINR(s.collectedTotal)}
+          note={`${formatINR(s.collectedTotal - s.expensesTotal)} after expenses${placeName ? ` for ${placeName}` : ''}`} tone="paid" />
+        <StatCard label="Expenses" value={formatINR(s.expensesTotal)} note={`${formatINR(s.expensesThisMonth)} this month`} tone="partial" />
         <StatCard label="Pending" value={formatINR(s.pending)} note={s.overdue ? `${formatINR(s.overdue)} overdue` : 'Nothing overdue'} tone={s.overdue ? 'overdue' : 'partial'} />
         <StatCard label="Owed back (not income)" value={formatINR(s.advancesHeld + s.credit)}
           note={`Advances ${formatINR(s.advancesHeld)} · Credit ${formatINR(s.credit)}`} tone="advance" />
@@ -84,6 +96,24 @@ export default function CategoryDashboardPage() {
         <Table columns={columns} rows={shown} empty={needle ? `No match for "${q.trim()}".` : `No ${L.unit.toLowerCase()} yet. Add some under Manage.`} />
       </Card>
 
+      <Card>
+        <h2 className="mb-3 text-lg font-black">Expenses</h2>
+        <Table rows={expenses} empty="No expenses yet." columns={[
+          { key: 'date', header: 'Date', render: (e) => formatDate(e.date) },
+          { key: 'description', header: 'Spent on' },
+          ...(L.place ? [{ key: 'placeName', header: L.place, render: (e) => e.placeName || 'Whole category' }] : []),
+          { key: 'amount', header: 'Amount', align: 'right', render: (e) => formatINR(e.amount) },
+          { key: 'act', header: '', align: 'right', render: (e) => (
+            <span className="inline-flex gap-2">
+              <Button variant="secondary" className="!px-3 !py-1.5 text-sm" onClick={() => setSpending({ expense: e })}>Edit</Button>
+              <Button variant="secondary" className="!px-3 !py-1.5 text-sm" onClick={() => delExpense(e)}>Delete</Button>
+            </span>) },
+        ]} />
+        {placeName && <p className="mt-3 text-sm font-semibold text-muted">Showing {placeName} only. Whole-category expenses appear under All {plural(L.place.toLowerCase())}.</p>}
+      </Card>
+
+      {spending && <ExpenseModal cat={cat} places={data.places} expense={spending.expense} placeId={placeId}
+        onClose={() => setSpending(null)} onDone={() => { setSpending(null); load(); }} />}
       {moveIn && <MoveInModal open cat={cat} unitId={moveIn.unitId} onClose={() => setMoveIn(null)}
         onDone={(a) => { setMoveIn(null); navigate(`/agreements/${a.id}`); }} />}
       {paying && <RecurringPaymentModal open onClose={() => setPaying(false)}

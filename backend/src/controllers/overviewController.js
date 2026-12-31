@@ -8,6 +8,7 @@ const { buildSchedule } = require('../services/schedule');
 const { getDueDatesForLoan, syncAllActiveLoans } = require('../services/interestService');
 const { scheduleInput, syncOwner, agreementBalances } = require('../services/recurringSync');
 const { debtSummary } = require('./debtController');
+const { expenseTotals } = require('./expenseController');
 
 const istPeriod = (ts) => istDate(ts).slice(0, 7);
 const rupees = (paise) => paise / 100;
@@ -117,7 +118,13 @@ async function getOverview(req, res) {
     const soon = (await dueItems(tx, cats, addDays(today, 1), addDays(today, 7), { activeOnly: true })).filter((i) => unpaid(i) > 0);
     const lent = await tx.loan.aggregate({ where: { status: 'ACTIVE' }, _sum: { principal: true } });
     const debts = await debtSummary(tx, month);
-    return { rows, advances, credit, received, earlier, ledgers, soon, owed, lentOutPaise: toPaise(lent._sum.principal ?? 0), debts };
+    // all time, same rule and ledgers as received (allocations; archived categories left out)
+    const lendingAll = await tx.paymentAllocation.aggregate({ _sum: { amount: true } });
+    const recAll = await tx.recurringAllocation.aggregate({ _sum: { amount: true },
+      where: { due: { agreement: { unit: { place: { category: { archived: false } } } } } } });
+    const collectedPaise = toPaise(lendingAll._sum.amount ?? 0) + toPaise(recAll._sum.amount ?? 0);
+    const expenses = await expenseTotals(tx, { category: { archived: false } }, month);
+    return { collectedPaise, expenses, rows, advances, credit, received, earlier, ledgers, soon, owed, lentOutPaise: toPaise(lent._sum.principal ?? 0), debts };
   }, { timeout: 30000 });
 
   const sum = (f) => out.rows.reduce((s, l) => s + f(l), 0);
@@ -126,6 +133,8 @@ async function getOverview(req, res) {
     month,
     ledgers: out.rows.map((l) => ({ key: l.key, name: l.name, received: rupees(l.received), advanceRetained: rupees(l.advanceRetained), pending: rupees(l.pending), overdue: rupees(l.overdue) })),
     totals: { received: rupees(sum((l) => l.received)), advanceRetained: rupees(sum((l) => l.advanceRetained)), pending: rupees(sum((l) => l.pending)), overdue: rupees(sum((l) => l.overdue)) },
+    collectedTotal: rupees(out.collectedPaise),
+    expenses: out.expenses,
     owedBack: { advances: rupees(out.advances), credit: rupees(out.credit) },
     lentOut: rupees(out.lentOutPaise),
     debts: { owed: d.owed, repaidThisMonth: d.repaidThisMonth,

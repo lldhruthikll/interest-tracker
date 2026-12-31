@@ -16,6 +16,7 @@ const payerController = require('../controllers/payerController');
 const agreementController = require('../controllers/agreementController');
 const overviewController = require('../controllers/overviewController');
 const debtController = require('../controllers/debtController');
+const expenseController = require('../controllers/expenseController');
 const reminderController = require('../controllers/reminderController');
 const searchController = require('../controllers/searchController');
 const { forOwner } = require('../lib/ownerDb');
@@ -96,6 +97,11 @@ router.delete('/places/:id', wrap(categoryController.deletePlace));
 router.post('/places/:id/units', wrap(categoryController.createUnit));
 router.put('/units/:id', wrap(categoryController.updateUnit));
 router.delete('/units/:id', wrap(categoryController.deleteUnit));
+
+// Expenses of a category (listed in its dashboard)
+router.post('/categories/:id/expenses', wrap(expenseController.createExpense));
+router.put('/expenses/:id', wrap(expenseController.updateExpense));
+router.delete('/expenses/:id', wrap(expenseController.deleteExpense));
 
 // Payers and their logins
 router.get('/payers', wrap(payerController.listPayers));
