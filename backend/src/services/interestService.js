@@ -9,10 +9,13 @@ const MONTH_NAMES = [
 // ponytail: an early payment clears at most 120 months ahead; anything past that stays unallocated as before.
 const AHEAD_MONTHS = 120;
 
+// '2026-11-05' → 'November 2026'
+const periodNameOf = (due) => `${MONTH_NAMES[Number(due.slice(5, 7)) - 1]} ${due.slice(0, 4)}`;
+
 const recordData = (loan, due) => ({
   loanId: loan.id,
   dueDate: toDbDate(due),
-  periodName: `${MONTH_NAMES[Number(due.slice(5, 7)) - 1]} ${due.slice(0, 4)}`,
+  periodName: periodNameOf(due),
   amount: loan.monthlyInterest,
 });
 
@@ -154,6 +157,7 @@ async function allocatePaymentFIFO(db, { borrowerId, loanId, amountPaise, notes,
 }
 
 module.exports = {
+  periodNameOf,
   getDueDatesForLoan,
   syncLoanInterestRecords,
   syncAllActiveLoans,

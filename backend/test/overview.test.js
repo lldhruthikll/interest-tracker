@@ -236,3 +236,43 @@ test("carried: B's lending excel and payments list contain none of A's data", as
   const a = XLSX.read((await raw('/reports/excel', ta)).buf);
   assert.ok(JSON.stringify(XLSX.utils.sheet_to_json(a.Sheets['Payment History'])).includes('Lender-Borrower-A'));
 });
+
+const upcoming = async () => (await A('GET', '/overview')).upcoming.map((i) => [i.title, i.date, i.amount]);
+
+test('upcoming: a due stays listed on its due date (it is not overdue until the next day)', async () => {
+  process.env.FAKE_TODAY = '2026-11-05';
+  const o = await A('GET', '/overview');
+  assert.deepEqual(o.upcoming.map((i) => [i.date, i.amount]).sort((x, y) => x[1] - y[1]), [['2026-11-05', 2000], ['2026-11-05', 3000], ['2026-11-05', 7000]]);
+  process.env.FAKE_TODAY = '2026-11-06';
+  const next = await A('GET', '/overview');
+  assert.deepEqual(next.upcoming, []);
+  assert.equal(next.overdueList.filter((i) => i.date === '2026-11-05').length, 3);
+});
+
+test('upcoming: cleared dues are not listed; part paid shows only what is left', async () => {
+  // g1 (₹7,000): ₹2,500 towards November stays as credit; lending ₹2,000: ₹500 paid early
+  await A('POST', '/recurring-payments', { agreementId: ids.g1, amount: 2500, paymentDate: '2026-11-04', method: 'CASH' }, 201);
+  await A('POST', '/payments', { borrowerId: ids.bor, amount: 500, paymentDate: '2026-11-04' }, 201);
+  assert.deepEqual((await upcoming()).map((i) => i[2]).sort((x, y) => x - y), [1500, 3000, 4500]);
+  // the rest is paid: both disappear
+  await A('POST', '/recurring-payments', { agreementId: ids.g1, amount: 4500, paymentDate: '2026-11-04', method: 'CASH' }, 201);
+  await A('POST', '/payments', { borrowerId: ids.bor, amount: 1500, paymentDate: '2026-11-04' }, 201);
+  assert.deepEqual((await upcoming()).map((i) => [i[0], i[2]]), [['B-1 - Sita', 3000]]);
+});
+
+test('upcoming: one line per borrower and due date, with the month spelled out', async () => {
+  assert.ok((await upcoming()).some((i) => i[0] === 'Lender-Borrower-A - November 2026'));
+  await A('POST', '/loans', { borrowerId: ids.bor, principal: 5000, monthlyInterest: 300, startDate: '2026-10-05' }, 201);
+  await A('POST', '/loans', { borrowerId: ids.bor, principal: 5000, monthlyInterest: 100, startDate: '2026-10-06' }, 201);
+  assert.deepEqual((await upcoming()).filter((i) => i[0].startsWith('Lender')), [
+    ['Lender-Borrower-A - November 2026 (2 loans)', '2026-11-05', 2300], ['Lender-Borrower-A - November 2026', '2026-11-06', 100]]);
+});
+
+test('lending page: upcoming lists the next 7 days before the month is on the ledger, and drops it once cleared', async () => {
+  let d = await A('GET', '/dashboard');
+  assert.deepEqual(d.upcoming.map((i) => [i.borrowerId, String(i.dueDate).slice(0, 10), i.pendingAmount, i.periodName]), [[ids.bor, '2026-11-05', 2000, 'November 2026']]);
+  assert.equal(d.summary.upcomingCount, 1);
+  await A('POST', '/payments', { borrowerId: ids.bor, amount: 2000, paymentDate: '2026-11-04' }, 201);
+  d = await A('GET', '/dashboard');
+  assert.deepEqual([d.upcoming, d.summary.upcomingCount], [[], 0]);
+});

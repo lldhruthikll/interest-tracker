@@ -98,7 +98,8 @@ router.post('/places/:id/units', wrap(categoryController.createUnit));
 router.put('/units/:id', wrap(categoryController.updateUnit));
 router.delete('/units/:id', wrap(categoryController.deleteUnit));
 
-// Expenses of a category (listed in its dashboard)
+// Expenses of Lending or a category (listed in its dashboard)
+router.post('/lending/expenses', wrap(expenseController.createLendingExpense));
 router.post('/categories/:id/expenses', wrap(expenseController.createExpense));
 router.put('/expenses/:id', wrap(expenseController.updateExpense));
 router.delete('/expenses/:id', wrap(expenseController.deleteExpense));

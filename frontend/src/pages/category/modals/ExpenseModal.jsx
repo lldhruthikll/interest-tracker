@@ -3,8 +3,8 @@ import { api } from '../../../api/client';
 import { Button, Modal, Field, Select, ErrorNote } from '../../../components/ui';
 import { todayIST } from '../../../lib/format';
 
-// cat: the category. places: its active places [{id, name}]. expense = edit mode. placeId pre-selects a place for a new one.
-export default function ExpenseModal({ cat, places, expense, placeId = '', onClose, onDone }) {
+// cat: the category, or {name: 'Lending'} (no id). places: its active places [{id, name}]. expense = edit mode. placeId pre-selects a place for a new one.
+export default function ExpenseModal({ cat, places = [], expense, placeId = '', onClose, onDone }) {
   const [f, setF] = useState({ amount: expense?.amount ?? '', date: expense?.date ?? todayIST(),
     description: expense?.description ?? '', placeId: String(expense ? expense.placeId ?? '' : placeId) });
   const [error, setError] = useState('');

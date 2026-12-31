@@ -12,6 +12,7 @@ React + Vite frontend, Node.js + Express API, PostgreSQL through Prisma.
 - Borrowers and loans: principal, monthly interest, start date, notes / asset details (for example the security held).
 - Monthly interest records are created on each due date (a loan started on 15 March is due on the 15th of every month; 31st clamps to month end).
 - Payments are applied oldest month first. Edit or delete a payment and the months it paid are recalculated.
+- Dashboard shows interest received this month, total collected to date and lending expenses (for example legal fees).
 - Close and reopen loans; Excel export of pending interest, borrower summaries and payment history.
 
 ### Rent and other monthly income

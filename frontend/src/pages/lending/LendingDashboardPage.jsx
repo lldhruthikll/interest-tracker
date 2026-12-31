@@ -5,8 +5,12 @@ import { api } from '../../api/client';
 import { Button, Card, StatCard, StatusPill, Select, Table, Loading, ErrorNote, PageHeader, SmsSwitchesCard } from '../../components/ui';
 import NotificationBanner from '../../components/NotificationBanner';
 import PaymentModal from '../../components/PaymentModal';
+import ExpensesCard from '../../components/ExpensesCard';
+import ExpenseModal from '../category/modals/ExpenseModal';
 import BorrowerFormModal from '../../components/BorrowerFormModal';
 import { formatINR, formatDate, todayIST } from '../../lib/format';
+
+const LENDING = { name: 'Lending' }; // not a category row: expenses without a category belong to it
 
 export default function LendingDashboardPage() {
   const [stats, setStats] = useState(null);
@@ -16,6 +20,7 @@ export default function LendingDashboardPage() {
 
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const [isBorrowerModalOpen, setIsBorrowerModalOpen] = useState(false);
+  const [spending, setSpending] = useState(false);
   const [selectedBorrowerForPayment, setSelectedBorrowerForPayment] = useState(null);
 
   const [analyticsYear, setAnalyticsYear] = useState(() => Number(todayIST().slice(0, 4)));
@@ -51,7 +56,7 @@ export default function LendingDashboardPage() {
   if (loading) return <Loading>Loading dashboard…</Loading>;
   if (error) return <ErrorNote>{error}</ErrorNote>;
 
-  const { summary, todaysDue = [], overdue = [], upcoming = [] } = stats || {};
+  const { summary, todaysDue = [], overdue = [], upcoming = [], expenses = [] } = stats || {};
 
   const filterList = (list) => {
     if (!search) return list;
@@ -84,12 +89,16 @@ export default function LendingDashboardPage() {
     <div className="space-y-6">
       <PageHeader title="Lending" sub="Interest collection and loan metrics">
         <Button variant="secondary" onClick={() => setIsBorrowerModalOpen(true)}><UserPlus size={16} /> Add Borrower</Button>
+        <Button onClick={() => setSpending(true)}>+ Add expense</Button>
         <Button onClick={() => openPayment(null)}><IndianRupee size={16} /> Record Payment</Button>
       </PageHeader>
 
       <NotificationBanner todaysDue={todaysDue} onOpenPaymentModal={() => openPayment(null)} />
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <StatCard label="Received This Month" value={formatINR(summary?.receivedThisMonth)} note="Interest payments received" tone="paid" />
+        <StatCard label="Total Collected" value={formatINR(summary?.collectedTotal)} note={`${formatINR(summary?.collectedTotal - summary?.expensesTotal)} after expenses`} tone="paid" />
+        <StatCard label="Expenses" value={formatINR(summary?.expensesTotal)} note={`${formatINR(summary?.expensesThisMonth)} this month`} tone="partial" />
         <StatCard label="Interest Due Today" value={formatINR(summary?.todaysDueAmount)} note={`${summary?.todaysDueCount || 0} borrower(s) due today`} tone="neutral" />
         <StatCard label="Overdue Borrowers" value={summary?.overdueCount || 0} note={`Total overdue: ${formatINR(summary?.totalOverdueAmount)}`} tone="overdue" />
         <StatCard label="Upcoming (Next 7 Days)" value={summary?.upcomingCount || 0} note="Interest due within 7 days" tone="partial" />
@@ -155,8 +164,11 @@ export default function LendingDashboardPage() {
         onMonthChange={setAnalyticsMonth}
       />
 
+      <ExpensesCard cat={LENDING} expenses={expenses} onChange={fetchDashboardData} />
+
       <LendingSms />
 
+      {spending && <ExpenseModal cat={LENDING} onClose={() => setSpending(false)} onDone={() => { setSpending(false); fetchDashboardData(); }} />}
       <PaymentModal isOpen={isPaymentModalOpen} onClose={() => setIsPaymentModalOpen(false)} onSuccess={fetchDashboardData} initialBorrowerId={selectedBorrowerForPayment} />
       <BorrowerFormModal isOpen={isBorrowerModalOpen} onClose={() => setIsBorrowerModalOpen(false)} onSuccess={fetchDashboardData} />
     </div>

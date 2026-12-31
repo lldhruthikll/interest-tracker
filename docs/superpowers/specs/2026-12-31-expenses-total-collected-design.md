@@ -20,6 +20,8 @@ See the total collected to date beside "Received this month", and track what is 
 4. The Overview leaves out archived categories, as it already does for Received.
 5. A category or place with expenses cannot be deleted, only archived.
 
+6. Lending gets the same cards and expense list. It is not a category row, so its expenses are stored with no category (migration `8_lending_expenses`).
+
 ## Approaches
 
 - **Own `Expense` table (chosen):** simple and owner-scoped, with no effect on payment allocation.
@@ -28,8 +30,8 @@ See the total collected to date beside "Received this month", and track what is 
 
 ## Not in this round
 
-Lending expenses, bill photos, expenses in the Excel exports.
+Bill photos, expenses in the Excel exports.
 
 ## Release
 
-Additive migration `7_expenses`. Run `prisma migrate deploy` on Neon before deploying the backend, then the frontend.
+Migrations `7_expenses` and `8_lending_expenses` (loosens one column). Run `prisma migrate deploy` on Neon before deploying the backend, then the frontend.

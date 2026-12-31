@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../../api/client';
 import { Button, Card, StatCard, Loading, ErrorNote, PageHeader } from '../../components/ui';
-import { formatINR, formatDate, periodLabel } from '../../lib/format';
+import { formatINR, formatDate, periodLabel, todayIST } from '../../lib/format';
 
 // One fill per ledger: three greys, then the same greys with a hatch so adjacent series stay distinguishable.
 const FILLS = ['rgb(var(--c1))', 'rgb(var(--c2))', 'rgb(var(--c3))', 'url(#hatch-1)', 'url(#hatch-2)', 'url(#hatch-3)'];
@@ -151,7 +151,7 @@ function ItemList({ title, items, empty }) {
             <li key={k} className="glass-in flex items-center justify-between gap-3 rounded-2xl p-3.5">
               <div className="min-w-0">
                 <Link to={i.link} className="block truncate font-extrabold hover:underline">{i.title}</Link>
-                <p className="text-sm font-semibold text-muted">{i.ledgerName} · {formatDate(i.date)}</p>
+                <p className="text-sm font-semibold text-muted">{i.ledgerName} · {i.date === todayIST() ? 'Due today' : formatDate(i.date)}</p>
               </div>
               <span className="font-black tabnum">{formatINR(i.amount)}</span>
             </li>

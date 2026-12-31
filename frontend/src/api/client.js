@@ -95,7 +95,8 @@ export const api = {
   updatePlace: (id, d) => apiFetch(`/places/${id}`, { method: 'PUT', body: JSON.stringify(d) }),
   createUnit: (placeId, d) => apiFetch(`/places/${placeId}/units`, { method: 'POST', body: JSON.stringify(d) }),
   updateUnit: (id, d) => apiFetch(`/units/${id}`, { method: 'PUT', body: JSON.stringify(d) }),
-  createExpense: (catId, d) => apiFetch(`/categories/${catId}/expenses`, { method: 'POST', body: JSON.stringify(d) }),
+  // no catId = Lending
+  createExpense: (catId, d) => apiFetch(catId ? `/categories/${catId}/expenses` : '/lending/expenses', { method: 'POST', body: JSON.stringify(d) }),
   updateExpense: (id, d) => apiFetch(`/expenses/${id}`, { method: 'PUT', body: JSON.stringify(d) }),
   deleteExpense: (id) => apiFetch(`/expenses/${id}`, { method: 'DELETE' }),
   getOverview: (month, months = 12) => apiFetch(`/overview?months=${months}${month ? `&month=${month}` : ''}`),

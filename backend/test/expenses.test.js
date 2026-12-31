@@ -123,3 +123,43 @@ test('archiving a place keeps its history in the category totals', async () => {
   assert.deepEqual([d.stats.collectedTotal, d.stats.expensesTotal, d.expenses[0].placeName], [3200, 300, 'Lot B']);
   assert.equal((await A('GET', '/overview')).collectedTotal, 5200);
 });
+
+test('lending dashboard: received this month matches the overview, total collected is all time', async () => {
+  let s = (await A('GET', '/dashboard')).summary;
+  assert.deepEqual([s.receivedThisMonth, s.collectedTotal, s.expensesTotal, s.expensesThisMonth], [0, 2000, 0, 0]); // paid in October
+  process.env.FAKE_TODAY = '2026-11-06';
+  const [bor] = await A('GET', '/borrowers');
+  await A('POST', '/payments', { borrowerId: bor.id, amount: 500, paymentDate: '2026-11-05' }, 201);
+  s = (await A('GET', '/dashboard')).summary;
+  assert.deepEqual([s.receivedThisMonth, s.collectedTotal], [500, 2500]);
+  const o = await A('GET', '/overview');
+  assert.equal(o.ledgers.find((l) => l.key === 'lending').received, 500);
+});
+
+test('lending expenses: kept apart from categories, counted in the overview, editable, owner-scoped', async () => {
+  await spend({});
+  const e = await A('POST', '/lending/expenses', { amount: 900, date: '2026-11-01', description: 'Legal fee' }, 201);
+  await A('POST', '/lending/expenses', { amount: 100, date: '2026-10-01', description: 'Stamp paper' }, 201);
+  await A('POST', '/lending/expenses', { amount: 1, date: '2026-11-01', description: 'x', placeId: ids.a.place }, 404); // lending has no places
+  await A('POST', '/lending/expenses', { amount: 0, date: '2026-11-01', description: 'x' }, 400);
+  let d = await A('GET', '/dashboard');
+  assert.deepEqual(d.expenses.map((x) => [x.description, x.amount]), [['Legal fee', 900], ['Stamp paper', 100]]);
+  assert.deepEqual([d.summary.expensesTotal, d.summary.expensesThisMonth, d.summary.collectedTotal], [1000, 900, 2000]);
+  assert.equal((await dash()).stats.expensesTotal, 5000);
+  assert.deepEqual((await A('GET', '/overview')).expenses, { total: 6000, thisMonth: 5900 });
+
+  await A('PUT', `/expenses/${e.id}`, { amount: 800, date: '2026-11-01', description: 'Legal fee' });
+  await B('DELETE', `/expenses/${e.id}`, undefined, 404);
+  const b = await B('GET', '/dashboard');
+  assert.deepEqual([b.expenses, b.summary.expensesTotal, b.summary.collectedTotal], [[], 0, 0]);
+  await A('DELETE', `/expenses/${e.id}`);
+  d = await A('GET', '/dashboard');
+  assert.deepEqual([d.expenses.length, d.summary.expensesTotal], [1, 100]);
+});
+
+test('a newly created category has the totals and accepts expenses straight away', async () => {
+  const c = await A('POST', '/categories', { name: 'Brand new', unitLabel: 'Unit', payerLabel: 'Payer' }, 201);
+  await A('POST', `/categories/${c.id}/expenses`, { amount: 50, date: '2026-11-04', description: 'Setup' }, 201);
+  const { stats, expenses } = await A('GET', `/categories/${c.id}/dashboard`);
+  assert.deepEqual([stats.collectedTotal, stats.expensesTotal, stats.expensesThisMonth, expenses.length], [0, 50, 50, 1]);
+});

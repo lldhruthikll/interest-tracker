@@ -1,7 +1,8 @@
-const { syncAllActiveLoans } = require('../services/interestService');
+const { syncAllActiveLoans, getDueDatesForLoan, periodNameOf } = require('../services/interestService');
 const { toPaise } = require('../lib/money');
-const { todayIST, addDays, toDateOnly, toDbDate, clampDay } = require('../lib/dates');
+const { todayIST, addDays, addMonths, toDateOnly, toDbDate, clampDay } = require('../lib/dates');
 const { ValidationError } = require('../lib/errors');
+const { listExpenses, expenseTotals } = require('./expenseController');
 
 async function getDashboardStats(req, res) {
   // Sync all active loans before compiling dashboard metrics
@@ -111,10 +112,39 @@ async function getDashboardStats(req, res) {
         });
       }
     }
+
+    // Months not on the ledger yet (records are created on their due date) come from the schedule
+    const have = new Set(loan.interestRecords.map((r) => toDateOnly(r.dueDate)));
+    for (const due of getDueDatesForLoan(toDateOnly(loan.startDate), sevenDaysLaterStr)) {
+      if (due <= todayStr || have.has(due)) continue;
+      upcomingList.push({
+        recordId: `${loan.id}-${due}`,
+        borrowerId: loan.borrower.id,
+        borrowerName: loan.borrower.name,
+        phone: loan.borrower.phone,
+        loanId: loan.id,
+        dueDate: due,
+        amount: loan.monthlyInterest,
+        pendingAmount: Number(loan.monthlyInterest),
+        periodName: periodNameOf(due),
+      });
+    }
   }
+  upcomingList.sort((x, y) => new Date(x.dueDate) - new Date(y.dueDate));
+
+  // Interest received, same rule as the overview: allocations by payment date (IST month); closed loans count.
+  const month = todayStr.slice(0, 7);
+  const received = async (where) => toPaise((await req.db.paymentAllocation.aggregate({ where, _sum: { amount: true } }))._sum.amount ?? 0) / 100;
+  const lendingOnly = { categoryId: null };
+  const spent = await expenseTotals(req.db, lendingOnly, month);
 
   return res.json({
+    expenses: await listExpenses(req.db, lendingOnly),
     summary: {
+      receivedThisMonth: await received({ payment: { paymentDate: { gte: new Date(`${month}-01T00:00:00+05:30`), lt: new Date(`${addMonths(month, 1)}-01T00:00:00+05:30`) } } }),
+      collectedTotal: await received({}),
+      expensesTotal: spent.total,
+      expensesThisMonth: spent.thisMonth,
       todaysDueAmount: todaysDueAmount / 100,
       todaysDueCount,
       overdueCount: overdueList.length,

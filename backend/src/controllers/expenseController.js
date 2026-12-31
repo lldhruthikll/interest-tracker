@@ -1,4 +1,4 @@
-// Money spent on a category, optionally on one of its places. Reported beside collected money, never subtracted from it.
+// Money spent on a category (optionally on one of its places) or on Lending (categoryId null). Reported beside collected money, never subtracted from it.
 const { NotFound, parseId, fields } = require('../lib/errors');
 const { parseAmountPaise, fromPaise, toPaise } = require('../lib/money');
 const { toDateOnly, toDbDate, addMonths } = require('../lib/dates');
@@ -31,11 +31,12 @@ async function expenseTotals(db, where, month) {
     thisMonth: await sum({ ...where, date: { gte: toDbDate(`${month}-01`), lt: toDbDate(`${addMonths(month, 1)}-01`) } }) };
 }
 
-async function createExpense(req, res) {
-  const category = await requireOwned(req.db, 'category', parseId(req.params.id));
-  const data = await expenseData(req.db, req.body, category.id);
-  res.status(201).json(view(await req.db.expense.create({ data: { ...data, categoryId: category.id }, ...withPlace })));
+async function create(req, res, categoryId) {
+  const data = await expenseData(req.db, req.body, categoryId);
+  res.status(201).json(view(await req.db.expense.create({ data: { ...data, categoryId }, ...withPlace })));
 }
+const createExpense = async (req, res) => create(req, res, (await requireOwned(req.db, 'category', parseId(req.params.id))).id);
+const createLendingExpense = (req, res) => create(req, res, null);
 
 // Full replace: the form always sends every field.
 async function updateExpense(req, res) {
@@ -49,4 +50,4 @@ async function deleteExpense(req, res) {
   res.json({ deleted: true });
 }
 
-module.exports = { createExpense, updateExpense, deleteExpense, listExpenses, expenseTotals };
+module.exports = { createExpense, createLendingExpense, updateExpense, deleteExpense, listExpenses, expenseTotals };

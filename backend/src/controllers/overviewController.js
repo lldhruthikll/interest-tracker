@@ -5,7 +5,7 @@ const { toPaise } = require('../lib/money');
 const { ValidationError } = require('../lib/errors');
 const { todayIST, istDate, addDays, addMonths, toDateOnly, toDbDate, periodOf, isValidDateStr } = require('../lib/dates');
 const { buildSchedule } = require('../services/schedule');
-const { getDueDatesForLoan, syncAllActiveLoans } = require('../services/interestService');
+const { getDueDatesForLoan, periodNameOf, syncAllActiveLoans } = require('../services/interestService');
 const { scheduleInput, syncOwner, agreementBalances } = require('../services/recurringSync');
 const { debtSummary } = require('./debtController');
 const { expenseTotals } = require('./expenseController');
@@ -37,7 +37,7 @@ async function dueItems(tx, cats, from, to, { activeOnly = false } = {}) {
   for (const r of records) lend(toDateOnly(r.dueDate), r.loan, r.periodName, toPaise(r.amount), toPaise(r.paidAmount), r.status);
   for (const loan of await tx.loan.findMany({ where: { status: 'ACTIVE' }, include: { borrower: true } })) {
     for (const date of getDueDatesForLoan(toDateOnly(loan.startDate), to)) {
-      if (date >= from && !seen.has(`${loan.id}|${date}`)) lend(date, loan, date.slice(0, 7), toPaise(loan.monthlyInterest), 0, 'SCHEDULED');
+      if (date >= from && !seen.has(`${loan.id}|${date}`)) lend(date, loan, periodNameOf(date), toPaise(loan.monthlyInterest), 0, 'SCHEDULED');
     }
   }
 
@@ -66,6 +66,22 @@ async function dueItems(tx, cats, from, to, { activeOnly = false } = {}) {
 const unpaid = (i) => i.amountPaise - i.paidPaise;
 const listItem = (i, amountPaise) => ({ ledgerKey: i.ledgerKey, ledgerName: i.ledgerName, title: i.title,
   date: i.date, amount: rupees(amountPaise), link: i.link });
+
+// Still-unpaid dues for the Upcoming list. credit: { agreement link: paise } goes to that tenant's next due first;
+// a borrower's loans due the same day become one line, as one payment covers them all.
+function upcomingList(items, credit) {
+  const out = new Map();
+  for (const i of items) {
+    const used = Math.min(credit[i.link] ?? 0, unpaid(i));
+    if (used) credit[i.link] -= used;
+    const left = unpaid(i) - used;
+    if (left <= 0) continue;
+    const key = `${i.link}|${i.date}`;
+    const row = out.get(key);
+    if (row) { row.left += left; row.n += 1; } else out.set(key, { i, left, n: 1 });
+  }
+  return [...out.values()].map(({ i, left, n }) => listItem(n > 1 ? { ...i, title: `${i.title} (${n} loans)` } : i, left));
+}
 
 async function getOverview(req, res) {
   const month = monthParam(req.query.month);
@@ -110,12 +126,14 @@ async function getOverview(req, res) {
     const rows = ledgers.map((l) => ({ ...l, received: received[l.key][month], advanceRetained: retained[l.key], pending: sumOf(l.key, (i) => i.date <= today),
       overdue: sumOf(l.key, (i) => i.date < today) }));
 
-    let advances = 0; let credit = 0;
+    let advances = 0; let credit = 0; const creditOf = {};
     for (const a of await tx.agreement.findMany({ where: { unit: { place: { categoryId: { in: cats.map((c) => c.id) } } } }, orderBy: { id: 'asc' } })) {
       const b = await agreementBalances(tx, a.id);
       advances += b.advanceHeldPaise; credit += b.creditPaise;
+      creditOf[`/agreements/${a.id}`] = b.creditPaise;
     }
-    const soon = (await dueItems(tx, cats, addDays(today, 1), addDays(today, 7), { activeOnly: true })).filter((i) => unpaid(i) > 0);
+    // from today: a due is overdue only from the next day
+    const soon = upcomingList(await dueItems(tx, cats, today, addDays(today, 7), { activeOnly: true }), creditOf);
     const lent = await tx.loan.aggregate({ where: { status: 'ACTIVE' }, _sum: { principal: true } });
     const debts = await debtSummary(tx, month);
     // all time, same rule and ledgers as received (allocations; archived categories left out)
@@ -123,7 +141,7 @@ async function getOverview(req, res) {
     const recAll = await tx.recurringAllocation.aggregate({ _sum: { amount: true },
       where: { due: { agreement: { unit: { place: { category: { archived: false } } } } } } });
     const collectedPaise = toPaise(lendingAll._sum.amount ?? 0) + toPaise(recAll._sum.amount ?? 0);
-    const expenses = await expenseTotals(tx, { category: { archived: false } }, month);
+    const expenses = await expenseTotals(tx, { OR: [{ categoryId: null }, { category: { archived: false } }] }, month);
     return { collectedPaise, expenses, rows, advances, credit, received, earlier, ledgers, soon, owed, lentOutPaise: toPaise(lent._sum.principal ?? 0), debts };
   }, { timeout: 30000 });
 
@@ -141,7 +159,7 @@ async function getOverview(req, res) {
       people: creditors.filter((c) => c.left > 0).map((c) => ({ id: c.id, name: c.name, left: c.left })) },
     trend: periods.map((period) => ({ period, earlier: rupees(out.earlier[period]),
       byLedger: Object.fromEntries(out.ledgers.map((l) => [l.key, rupees(out.received[l.key][period])])) })),
-    upcoming: out.soon.map((i) => listItem(i, unpaid(i))),
+    upcoming: out.soon,
     overdueList: out.owed.filter((i) => i.date < today && unpaid(i) > 0).map((i) => listItem(i, unpaid(i))),
   });
 }
