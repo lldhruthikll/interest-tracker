@@ -23,7 +23,7 @@ export default function CalendarPage() {
     setLoading(true); setError('');
     api.getCalendar(`${year}-${pad(month0 + 1)}-01`, `${year}-${pad(month0 + 1)}-${pad(last)}`, ledger)
       .then((d) => live && setEvents(d))
-      .catch((err) => live && setError(err.message || 'Failed to load calendar events'))
+      .catch((err) => { if (live) { setEvents([]); setError(err.message || 'Failed to load calendar events'); } })
       .finally(() => live && setLoading(false));
     return () => { live = false; };
   }, [month, ledger]);
@@ -37,7 +37,7 @@ export default function CalendarPage() {
       <Chips options={options} value={ledger} onChange={setLedger} />
       <ErrorNote>{error}</ErrorNote>
       {loading && !events.length ? <Loading>Loading calendar…</Loading>
-        : <DueCalendar events={events} month={month} onMonthChange={setMonth} subtitle={ledger ? options.find((o) => o.value === ledger)?.label : 'All ledgers'} />}
+        : <div className={loading ? 'opacity-50' : ''} aria-busy={loading}><DueCalendar events={events} month={month} onMonthChange={setMonth} subtitle={ledger ? options.find((o) => o.value === ledger)?.label : 'All ledgers'} /></div>}
     </div>
   );
 }

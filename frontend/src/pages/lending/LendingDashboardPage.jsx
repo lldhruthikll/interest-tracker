@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { showMonth } from '../../lib/motion';
 import { Link } from 'react-router-dom';
 import { UserPlus, IndianRupee } from 'lucide-react';
 import { api } from '../../api/client';
@@ -27,22 +28,23 @@ export default function LendingDashboardPage() {
   const [analyticsMonth, setAnalyticsMonth] = useState(() => Number(todayIST().slice(5, 7)));
   const [analyticsData, setAnalyticsData] = useState(null);
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
+  const [analyticsError, setAnalyticsError] = useState('');
+  const latest = useRef(0); // only the newest month asked for is shown
 
   const fetchAnalytics = useCallback(async (year, month) => {
-    try {
-      setAnalyticsLoading(true);
-      setAnalyticsData(await api.getMonthlyAnalytics(year, month));
-    } catch (err) {
-      console.error('Analytics error:', err);
-    } finally {
-      setAnalyticsLoading(false);
-    }
+    const n = ++latest.current;
+    setAnalyticsLoading(true); setAnalyticsError('');
+    let data = null; let failed = '';
+    try { data = await api.getMonthlyAnalytics(year, month); } catch (err) { failed = err.message || 'Failed to load this month'; }
+    if (n !== latest.current) return;
+    setAnalyticsData(data); setAnalyticsError(failed); setAnalyticsLoading(false);
   }, []);
 
   const fetchDashboardData = async () => {
     try {
       setLoading(true);
       setStats(await api.getDashboard());
+      setError('');
     } catch (err) {
       setError(err.message || 'Failed to load dashboard statistics');
     } finally {
@@ -53,7 +55,9 @@ export default function LendingDashboardPage() {
   useEffect(() => { fetchDashboardData(); }, []);
   useEffect(() => { fetchAnalytics(analyticsYear, analyticsMonth); }, [analyticsYear, analyticsMonth, fetchAnalytics]);
 
-  if (loading) return <Loading>Loading dashboard…</Loading>;
+  const refresh = () => { fetchDashboardData(); fetchAnalytics(analyticsYear, analyticsMonth); };
+
+  if (loading && !stats) return <Loading>Loading dashboard…</Loading>;
   if (error) return <ErrorNote>{error}</ErrorNote>;
 
   const { summary, todaysDue = [], overdue = [], upcoming = [], expenses = [] } = stats || {};
@@ -75,10 +79,10 @@ export default function LendingDashboardPage() {
   const dueRow = (item, sub, action, label) => (
     <li key={item.recordId} className="glass-in flex items-center justify-between gap-3 rounded-2xl p-3.5">
       <div className="min-w-0">
-        <Link to={`/lending/borrowers/${item.borrowerId}`} className="block truncate font-extrabold hover:underline">{item.borrowerName}</Link>
+        <Link to={`/lending/borrowers/${item.borrowerId}`} className="block font-extrabold hover:underline sm:truncate">{item.borrowerName}</Link>
         <p className="text-sm font-semibold text-muted">{sub}</p>
       </div>
-      <div className="flex shrink-0 items-center gap-3">
+      <div className="flex shrink-0 flex-col items-end gap-1.5 sm:flex-row sm:items-center sm:gap-3">
         <span className="font-black tabnum">{formatINR(item.pendingAmount)}</span>
         <Button className="!px-3 !py-1.5 text-sm" onClick={action} aria-label={`${label} for ${item.borrowerName}`}>{label}</Button>
       </div>
@@ -95,7 +99,7 @@ export default function LendingDashboardPage() {
 
       <NotificationBanner todaysDue={todaysDue} onOpenPaymentModal={() => openPayment(null)} />
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="stats grid grid-cols-2 gap-4 lg:grid-cols-3">
         <StatCard label="Received This Month" value={formatINR(summary?.receivedThisMonth)} note="Interest payments received" tone="paid" />
         <StatCard label="Total Collected" value={formatINR(summary?.collectedTotal)} note={`${formatINR(summary?.collectedTotal - summary?.expensesTotal)} after expenses`} tone="paid" />
         <StatCard label="Expenses" value={formatINR(summary?.expensesTotal)} note={`${formatINR(summary?.expensesThisMonth)} this month`} tone="partial" />
@@ -103,29 +107,30 @@ export default function LendingDashboardPage() {
         <StatCard label="Overdue Borrowers" value={summary?.overdueCount || 0} note={`Total overdue: ${formatINR(summary?.totalOverdueAmount)}`} tone="overdue" />
         <StatCard label="Upcoming (Next 7 Days)" value={summary?.upcomingCount || 0} note="Interest due within 7 days" tone="partial" />
         <StatCard label="Total Pending Interest" value={formatINR(summary?.totalPendingInterest)} note="Accumulated uncollected interest" tone="advance" />
-        <StatCard label="Total Principal Lent" value={formatINR(summary?.totalPrincipalLent)} note="Across active loans" tone="paid" />
+        <StatCard label="Total Principal Lent" value={formatINR(summary?.totalPrincipalLent)} note="Left on active loans" tone="paid" />
+        <StatCard label="Principal Returned" value={formatINR(summary?.principalReturned)} note={summary?.principalWrittenOff ? `${formatINR(summary.principalWrittenOff)} written off` : 'Not counted as income'} tone="neutral" />
         <StatCard label="Total Active Loans" value={summary?.totalActiveLoans || 0} note="Currently generating interest" tone="neutral" />
       </div>
 
-      <input type="search" aria-label="Search due items" className="field max-w-md" placeholder="Search due items by borrower name or phone" value={search} onChange={(e) => setSearch(e.target.value)} />
+      <input type="search" aria-label="Search due items" className="field max-w-md" placeholder="Search borrower or phone" value={search} onChange={(e) => setSearch(e.target.value)} />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Card>
-          <div className="mb-4 flex items-center justify-between">
+          <div className="mb-4 flex items-baseline justify-between gap-3">
             <h2 className="text-lg font-black">Today's Due Payments</h2>
-            <span className="text-sm font-extrabold text-muted">{fToday.length} due</span>
+            <span className="shrink-0 text-sm font-extrabold text-muted">{fToday.length} due</span>
           </div>
           {fToday.length === 0 ? <p className="py-8 text-center font-bold text-muted">No interest payments due today.</p> : (
             <ul className="max-h-80 space-y-3 overflow-y-auto p-1">
-              {fToday.map((i) => dueRow(i, `${i.phone} • Period: ${i.periodName}`, () => openPayment(i.borrowerId), 'Collect'))}
+              {fToday.map((i) => dueRow(i, `${i.periodName} • ${i.phone}`, () => openPayment(i.borrowerId), 'Collect'))}
             </ul>
           )}
         </Card>
 
         <Card>
-          <div className="mb-4 flex items-center justify-between">
+          <div className="mb-4 flex items-baseline justify-between gap-3">
             <h2 className="text-lg font-black">Overdue Borrowers</h2>
-            <span className="text-sm font-extrabold text-muted">{fOverdue.length} overdue</span>
+            <span className="shrink-0 text-sm font-extrabold text-muted">{fOverdue.length} month{fOverdue.length === 1 ? '' : 's'} overdue</span>
           </div>
           {fOverdue.length === 0 ? <p className="py-8 text-center font-bold text-muted">No overdue payments. All borrowers up to date.</p> : (
             <ul className="max-h-80 space-y-3 overflow-y-auto p-1">
@@ -136,16 +141,16 @@ export default function LendingDashboardPage() {
       </div>
 
       <Card>
-        <div className="mb-4 flex items-center justify-between">
+        <div className="mb-4 flex items-baseline justify-between gap-3">
           <h2 className="text-lg font-black">Upcoming Due Dates (Next 7 Days)</h2>
-          <span className="text-sm font-extrabold text-muted">{fUpcoming.length} upcoming</span>
+          <span className="shrink-0 text-sm font-extrabold text-muted">{fUpcoming.length} upcoming</span>
         </div>
         {fUpcoming.length === 0 ? <p className="py-6 text-center font-bold text-muted">No payments due in the next 7 days.</p> : (
           <ul className="grid grid-cols-1 gap-3 p-1 sm:grid-cols-2 lg:grid-cols-3">
             {fUpcoming.map((i) => (
               <li key={i.recordId} className="glass-in flex items-center justify-between gap-3 rounded-2xl p-3.5">
                 <div className="min-w-0">
-                  <Link to={`/lending/borrowers/${i.borrowerId}`} className="block truncate font-extrabold hover:underline">{i.borrowerName}</Link>
+                  <Link to={`/lending/borrowers/${i.borrowerId}`} className="block font-extrabold hover:underline sm:truncate">{i.borrowerName}</Link>
                   <p className="text-sm font-semibold text-muted">Due: {formatDate(i.dueDate)}</p>
                 </div>
                 <span className="font-black tabnum">{formatINR(i.pendingAmount)}</span>
@@ -155,6 +160,7 @@ export default function LendingDashboardPage() {
         )}
       </Card>
 
+      <ErrorNote>{analyticsError}</ErrorNote>
       <AnalyticsSection
         analyticsData={analyticsData}
         analyticsLoading={analyticsLoading}
@@ -169,7 +175,7 @@ export default function LendingDashboardPage() {
       <LendingSms />
 
       {spending && <ExpenseModal cat={LENDING} onClose={() => setSpending(false)} onDone={() => { setSpending(false); fetchDashboardData(); }} />}
-      <PaymentModal isOpen={isPaymentModalOpen} onClose={() => setIsPaymentModalOpen(false)} onSuccess={fetchDashboardData} initialBorrowerId={selectedBorrowerForPayment} />
+      <PaymentModal isOpen={isPaymentModalOpen} onClose={() => setIsPaymentModalOpen(false)} onSuccess={refresh} initialBorrowerId={selectedBorrowerForPayment} />
       <BorrowerFormModal isOpen={isBorrowerModalOpen} onClose={() => setIsBorrowerModalOpen(false)} onSuccess={fetchDashboardData} />
     </div>
   );
@@ -201,22 +207,22 @@ function AnalyticsSection({ analyticsData, analyticsLoading, analyticsYear, anal
   const barCount = monthlyTrend.length;
   const barW = barCount > 0 ? (chartW - barGap * (barCount + 1)) / barCount : 30;
   const maxVal = Math.max(...monthlyTrend.map((m) => m.totalExpected), 1);
-  const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
+  const pct = (a, b) => (!b || !a ? 0 : a >= b ? 100 : Math.min(99, Math.max(1, Math.round((a / b) * 100)))); // 0 and 100 only when it is none or all
+
+  const chart = useRef(null);
+  useLayoutEffect(() => showMonth(chart.current, monthlyTrend.findIndex((m) => m.month === analyticsMonth && m.year === analyticsYear)), [analyticsMonth, analyticsYear, analyticsLoading, monthlyTrend.length]);
 
   const columns = [
-    { key: 'borrower', header: 'Borrower', render: (b) => <><span className="font-extrabold">{b.borrowerName}</span> <span className="text-muted">{b.phone}</span></> },
-    { key: 'totalExpected', header: 'Expected', align: 'right', render: (b) => formatINR(b.totalExpected) },
-    { key: 'totalCollected', header: 'Collected', align: 'right', render: (b) => formatINR(b.totalCollected) },
+    { key: 'borrower', m: 'title', header: 'Borrower', render: (b) => <><span className="font-extrabold">{b.borrowerName}</span> <span className="hidden text-muted sm:inline">{b.phone}</span></> },
+    { key: 'totalExpected', m: 'amount', header: 'Expected', align: 'right', render: (b) => formatINR(b.totalExpected) },
+    { key: 'totalCollected', m: 'skip0', header: 'Collected', align: 'right', render: (b) => formatINR(b.totalCollected) },
     { key: 'totalPending', header: 'Pending', align: 'right', render: (b) => formatINR(b.totalPending) },
-    { key: 'status', header: 'Status', render: (b) => {
-      const p = pct(b.totalCollected, b.totalExpected);
-      return <StatusPill status={p >= 100 ? 'PAID' : p > 0 ? 'PARTIAL' : 'PENDING'} />;
-    } },
+    { key: 'status', m: 'pill', header: 'Status', render: (b) => <StatusPill status={b.totalPending <= 0 ? 'PAID' : b.totalCollected > 0 ? 'PARTIAL' : 'PENDING'} /> },
   ];
 
   return (
     <Card className="space-y-5">
-      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+      <div className="flex flex-col justify-between gap-3 lg:flex-row lg:items-center">
         <h2 className="text-lg font-black">Monthly Interest Analytics</h2>
         <div className="flex items-center gap-3">
           <Select aria-label="Month" value={analyticsMonth} onChange={(e) => onMonthChange(parseInt(e.target.value))}
@@ -227,7 +233,7 @@ function AnalyticsSection({ analyticsData, analyticsLoading, analyticsYear, anal
 
       {analyticsLoading ? <Loading>Loading analytics…</Loading> : (
         <>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="stats grid grid-cols-2 gap-3 sm:grid-cols-3">
             <StatCard label="Expected" value={formatINR(s.totalExpected)} note={`${s.totalRecords || 0} records`} tone="neutral" />
             <StatCard label="Collected" value={formatINR(s.totalCollected)} note={`${pct(s.totalCollected, s.totalExpected)}% collected`} tone="paid" />
             <StatCard label="Pending" value={formatINR(s.totalPending)} note={s.totalExpected ? `${pct(s.totalPending, s.totalExpected)}% outstanding` : '—'} tone="advance" />
@@ -236,8 +242,8 @@ function AnalyticsSection({ analyticsData, analyticsLoading, analyticsYear, anal
           {monthlyTrend.length > 0 && (
             <div>
               <h3 className="mb-3 text-sm font-extrabold text-muted">12-month trend</h3>
-              <div className="glass-in w-full overflow-x-auto rounded-3xl p-3">
-                <svg viewBox={`0 0 ${chartW} ${chartH + 30}`} className="w-full min-w-[400px]" style={{ height: 180 }} role="img"
+              <div ref={chart} className="bars glass-in w-full overflow-x-auto rounded-3xl p-3">
+                <svg viewBox={`0 0 ${chartW} ${chartH + 30}`} className="w-full min-w-[640px] md:min-w-[400px]" style={{ height: 180 }} role="img"
                   aria-label="Twelve-month bar chart of interest collected and pending">
                   {[0, 0.25, 0.5, 0.75, 1].map((f) => (
                     <line key={f} x1={0} y1={chartH - f * chartH} x2={chartW} y2={chartH - f * chartH} style={{ stroke: 'var(--c-grid)' }} strokeWidth={1} />
@@ -251,8 +257,8 @@ function AnalyticsSection({ analyticsData, analyticsLoading, analyticsYear, anal
                       <g key={i}>
                         <title>{`${m.label}: collected ${formatINR(m.totalCollected)} of ${formatINR(m.totalExpected)}`}</title>
                         {/* full bar = expected; grey part visible above collected = pending */}
-                        <rect x={x} y={chartH - expectedH} width={barW} height={expectedH} rx={3} style={{ fill: PENDING, stroke: sel ? 'rgb(var(--ink))' : 'rgb(var(--muted))' }} strokeWidth={sel ? 2 : 1} />
-                        <rect x={x} y={chartH - collectedH} width={barW} height={collectedH} rx={3} style={{ fill: COLLECTED }} />
+                        <rect className="grow-y" x={x} y={chartH - expectedH} width={barW} height={expectedH} rx={3} style={{ '--i': i, fill: PENDING, stroke: sel ? 'rgb(var(--ink))' : 'rgb(var(--muted))' }} strokeWidth={sel ? 2 : 1} />
+                        <rect className="grow-y" x={x} y={chartH - collectedH} width={barW} height={collectedH} rx={3} style={{ '--i': i + 0.4, fill: COLLECTED }} />
                         <text x={x + barW / 2} y={chartH + 16} textAnchor="middle" fontSize={10} fontWeight={sel ? 800 : 600} style={{ fill: sel ? 'rgb(var(--ink))' : 'rgb(var(--muted))' }}>{m.label}</text>
                       </g>
                     );

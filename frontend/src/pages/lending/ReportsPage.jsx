@@ -38,18 +38,18 @@ export default function ReportsPage() {
     || (p.notes && p.notes.toLowerCase().includes(term)));
 
   const columns = [
-    { key: 'date', header: 'Date', render: (p) => formatAnyDate(p.paymentDate) },
-    { key: 'borrower', header: 'Borrower', render: (p) => <span className="font-extrabold">{p.borrower?.name}</span> },
-    { key: 'phone', header: 'Phone', render: (p) => p.borrower?.phone },
-    { key: 'amount', header: 'Amount paid', align: 'right', render: (p) => <span className="font-black">{formatINR(p.amount)}</span> },
-    { key: 'alloc', header: 'FIFO allocations', render: (p) => p.allocations
+    { key: 'date', m: 'plain', header: 'Date', render: (p) => formatAnyDate(p.paymentDate) },
+    { key: 'borrower', m: 'title', header: 'Borrower', render: (p) => <span className="font-extrabold">{p.borrower?.name}</span> },
+    { key: 'phone', m: 'off', header: 'Phone', render: (p) => p.borrower?.phone },
+    { key: 'amount', m: 'amount', header: 'Amount paid', align: 'right', render: (p) => <span className="font-black">{formatINR(p.amount)}</span> },
+    { key: 'alloc', m: 'plain', header: 'FIFO allocations', render: (p) => p.allocations
       .map((a) => `${a.interestRecord?.periodName || 'Period'} (${formatINR(a.amount)})`).join(', ') || 'General Payment' },
-    { key: 'notes', header: 'Notes', render: (p) => p.notes || '-' },
+    { key: 'notes', m: 'plain', header: 'Notes', render: (p) => p.notes || '-' },
   ];
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Reports & Payment History" sub="Export full audit logs and spreadsheets to Excel">
+      <PageHeader inline title="Reports & Payment History" sub="Export full audit logs and spreadsheets to Excel">
         <Button onClick={handleExport} disabled={downloading}>
           <Download size={16} /> {downloading ? 'Generating Excel…' : 'Export to Excel (.xlsx)'}
         </Button>

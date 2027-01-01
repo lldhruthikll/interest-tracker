@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../api/client';
 import { Modal, Button, Field, Select, ErrorNote, InsetCard } from './ui';
-import { formatINR, todayIST, toDateInput } from '../lib/format';
+import { formatINR, ordinal, todayIST, toDateInput } from '../lib/format';
 
 export default function PaymentModal({ isOpen, onClose, onSuccess, initialBorrowerId = null, paymentToEdit = null }) {
   const isEditMode = Boolean(paymentToEdit);
@@ -38,14 +38,14 @@ export default function PaymentModal({ isOpen, onClose, onSuccess, initialBorrow
   }, [isOpen, initialBorrowerId, isEditMode, paymentToEdit]);
 
   useEffect(() => {
+    let live = true;
+    if (!isEditMode) { setLoans([]); setSelectedLoanId(''); }
     if (selectedBorrowerId && !isEditMode && isOpen) {
       api.getBorrowerById(selectedBorrowerId).then((b) => {
-        setLoans(b.loans || []);
-        setSelectedLoanId('');
-      }).catch((err) => setError(err.message || 'Failed to load loans'));
-    } else {
-      setLoans([]);
+        if (live) setLoans((b.loans || []).filter((l) => !l.closedOn)); // a settled loan takes no more payments
+      }).catch((err) => live && setError(err.message || 'Failed to load loans'));
     }
+    return () => { live = false; };
   }, [selectedBorrowerId, isEditMode, isOpen]);
 
   const handleSubmit = async (e) => {
@@ -62,7 +62,10 @@ export default function PaymentModal({ isOpen, onClose, onSuccess, initialBorrow
     try {
       setSubmitting(true);
       if (isEditMode) {
-        await api.updatePayment(paymentToEdit.id, { amount: Number(amount), notes, paymentDate });
+        // only what was changed here: another tab may have corrected the rest since
+        const was = paymentToEdit;
+        await api.updatePayment(was.id, { ...(Number(amount) !== Number(was.amount) && { amount: Number(amount) }), ...(notes !== (was.notes || '') && { notes }),
+          ...(paymentDate !== toDateInput(was.paymentDate) && { paymentDate }) });
       } else {
         await api.recordPayment({
           borrowerId: Number(selectedBorrowerId),
@@ -107,7 +110,7 @@ export default function PaymentModal({ isOpen, onClose, onSuccess, initialBorrow
             <option value="">All loans (auto-distribute)</option>
             {loans.map((l) => (
               <option key={l.id} value={l.id}>
-                Principal: {formatINR(l.principal)} | Monthly: {formatINR(l.monthlyInterest)} | Due day: {l.dueDay}th
+                Principal: {formatINR(l.principal)} | Monthly: {formatINR(l.monthlyInterest)} | Due day: {ordinal(l.dueDay)}
               </option>
             ))}
           </Select>
@@ -116,7 +119,7 @@ export default function PaymentModal({ isOpen, onClose, onSuccess, initialBorrow
         <Field label="Payment amount (₹) *" type="number" step="any" placeholder="e.g. 8000" value={amount} onChange={(e) => setAmount(e.target.value)} required />
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Field label="Date" type="date" value={paymentDate} onChange={(e) => setPaymentDate(e.target.value)} />
+          <Field label="Date" type="date" max={todayIST()} value={paymentDate} onChange={(e) => setPaymentDate(e.target.value)} />
           <Field label="Notes (optional)" placeholder="e.g. Cash / UPI" value={notes} onChange={(e) => setNotes(e.target.value)} />
         </div>
 

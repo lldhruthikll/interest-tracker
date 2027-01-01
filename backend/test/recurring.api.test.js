@@ -79,6 +79,7 @@ test('categories, places, units: tree with labels, archive, delete guard, valida
 
   assert.equal(await status('POST', '/agreements', { unitId: ids.u3, newPayer: { name: 'X', phone: '1' }, startDate: '2026-04-01',
     dueDay: 5, amount: 1 }), 400); // archived unit
+  await ok('PUT', `/categories/${ids.cat}`, { archived: false }); // nobody moves into an archived category
   await moveIn(ids.u1, { startDate: '2026-07-01' });
   assert.equal(await unitStatus(ids.u1), 'UPCOMING'); // no dues yet
 });

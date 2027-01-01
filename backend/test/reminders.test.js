@@ -66,7 +66,7 @@ test('texts tenants due today with what they owe; skips paid, later, unusable nu
   const [c] = calls;
   assert.equal(c.to, '+919840012345');
   assert.equal(c.text, 'Hi Ravi, your Nov 2026 rent of Rs 7,500 for A-1 is due today. Earlier unpaid rent: Rs 15,000. Total due: Rs 22,500.');
-  assert.match(c.id, /^rent-\d+$/);
+  assert.match(c.id, /^rent-\d+-2026-11-05$/);
   assert.deepEqual([c.deviceToken, c.secret, c.serviceAccount.project_id], ['device', 'secret', 'p']);
 
   // same day again: same id, so the phone drops the repeat
@@ -96,7 +96,7 @@ test('lending: borrowers with interest due today get a text with total pending; 
   const byText = (name) => calls.find((c) => c.text.startsWith(`Hi ${name},`));
   assert.equal(byText('Ramesh').text, 'Hi Ramesh, your Nov 2026 interest of Rs 2,000 is due today. Earlier unpaid interest: Rs 2,000. Total due: Rs 4,000.');
   assert.equal(byText('Ramesh').to, '+919988776655');
-  assert.match(byText('Ramesh').id, /^loan-\d+$/);
+  assert.match(byText('Ramesh').id, /^interest-\d+-2026-11-05$/);
   assert.equal(byText('Suma'), undefined);
   assert.equal(byText('Kiran').text, 'Hi Kiran, your Nov 2026 payment of Rs 1,500 for Car #1 is due today.');
   assert.equal(byText('Ravi').text.includes('rent of Rs 7,500'), true); // "Rent" category keeps "rent"
@@ -105,7 +105,7 @@ test('lending: borrowers with interest due today get a text with total pending; 
   // a lending entry that can't be sent is reported by loan id
   await prisma.borrower.update({ where: { id: ramesh.id }, data: { phone: '1' } });
   const again = await job();
-  assert.ok(again.skipped.some((s) => s.loanId === loan.id && s.reason === 'phone number not usable'));
+  assert.ok(again.skipped.some((s) => s.borrowerId === ramesh.id && s.reason === 'phone number not usable'));
 });
 
 test('per-person switch: an unticked tenant or borrower is skipped and reported, others still get texts', async () => {
@@ -123,7 +123,7 @@ test('per-person switch: an unticked tenant or borrower is skipped and reported,
   const out = await job();
   assert.deepEqual(calls.map((c) => c.text.split(',')[0]), ['Hi Sita']);
   assert.deepEqual(out.skipped.filter((s) => s.reason === 'reminders turned off for this person'),
-    [{ agreementId: ids['A-1'], reason: 'reminders turned off for this person' }, { loanId: loan.id, reason: 'reminders turned off for this person' }]);
+    [{ agreementId: ids['A-1'], reason: 'reminders turned off for this person' }, { borrowerId: ramesh.id, reason: 'reminders turned off for this person' }]);
 });
 
 test('per-category and Lending switches: an off category or Lending gets no reminders; the master switch still rules', async () => {

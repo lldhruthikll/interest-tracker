@@ -40,6 +40,8 @@ for (const a of [0, 6500, 22000, 37500, 84000]) assert.equal(amountAt(june, frac
 assert.equal(fractionOf(june, 200000), 1);
 assert.equal(fractionOf([{ period: '2026-12', due: 1000, paid: 1000 }, { period: '2027-01', due: 1000, paid: 0 }], 500), 0.75); // a month with nothing left counts as passed
 
+assert.equal(amountAt([{ period: '2026-12', due: 1612.9, paid: 0 }, { period: '2027-01', due: 5000, paid: 0 }], 0.5, 10), 1612.9); // a full month is exact
+
 // tenant months: clicked, later unpaid ledger months, then the API's upcoming months (booked rent change kept)
 const due = (period, amount, paidAmount = 0) => ({ period, amount: String(amount), paidAmount: String(paidAmount) });
 const agreement = { dues: [due('0000-00', 2000), due('2026-09', 7500, 7500), due('2026-10', 7500), due('2026-11', 7500, 500)],
@@ -52,11 +54,12 @@ assert.deepEqual(per(tenantTapeMonths({ ...agreement, upcoming: [] }, agreement.
 
 // loan months: clicked, other unpaid oldest first, then months ahead only while the loan is active
 const rec = (id, dueDate, amount, paidAmount) => ({ id, dueDate: `${dueDate}T00:00:00.000Z`, amount, paidAmount });
-const loan = { status: 'ACTIVE', monthlyInterest: '1000', upcomingDueDate: null,
+const loan = { status: 'ACTIVE', monthlyInterest: '1000', upcoming: [{ dueDate: '2026-08-10', amount: 733 }, { dueDate: '2026-10-10', amount: 1000 }],
   interestRecords: [rec(3, '2026-07-10', 1000, 0), rec(1, '2026-05-10', 1000, 1000), rec(2, '2026-06-10', 1000, 400)] };
-assert.deepEqual(per(loanTapeMonths(loan, loan.interestRecords[0])), [['2026-07', 1000, 0], ['2026-06', 1000, 400], ['2026-08', 1000, 0]]);
+assert.deepEqual(per(loanTapeMonths(loan, loan.interestRecords[0])), [['2026-07', 1000, 0], ['2026-06', 1000, 400], ['2026-08', 733, 0]]);
 assert.deepEqual(per(loanTapeMonths({ ...loan, status: 'CLOSED' }, loan.interestRecords[0])), [['2026-07', 1000, 0], ['2026-06', 1000, 400]]);
-assert.deepEqual(per(loanTapeMonths({ ...loan, upcomingDueDate: '2026-08-10' }, null)), [['2026-08', 1000, 0], ['2026-09', 1000, 0], ['2026-10', 1000, 0]]);
-assert.deepEqual(per(loanTapeMonths({ ...loan, upcomingDueDate: '2027-01-31' }, null)).map((m) => m[0]), ['2027-01', '2027-02', '2027-03']); // year rollover
+assert.deepEqual(per(loanTapeMonths(loan, null)), [['2026-08', 733, 0], ['2026-10', 1000, 0]]); // September is paid already: money goes to the gap first
+// January is a gap, February part-paid ahead: January comes first
+assert.deepEqual(per(loanTapeMonths({ status: 'ACTIVE', upcoming: [{ dueDate: '2027-01-10', amount: 1000 }], interestRecords: [rec(1, '2026-12-10', 1000, 0), rec(2, '2027-02-10', 1000, 400)] }, rec(1, '2026-12-10', 1000, 0))), [['2026-12', 1000, 0], ['2027-01', 1000, 0], ['2027-02', 1000, 400]]);
 
 console.log('tape checks passed');

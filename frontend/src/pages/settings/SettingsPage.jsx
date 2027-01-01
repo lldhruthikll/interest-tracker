@@ -3,7 +3,7 @@ import { api } from '../../api/client';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { ThemeSwitch } from '../../lib/theme';
-import { Button, Card, Table, Field, Loading, ErrorNote, PageHeader } from '../../components/ui';
+import { Button, Card, Table, Field, Select, Loading, ErrorNote, PageHeader } from '../../components/ui';
 
 function SmsRemindersCard() {
   const [on, setOn] = useState(null);
@@ -36,6 +36,61 @@ function SmsRemindersCard() {
   );
 }
 
+const DAYS = [{ value: 0, label: 'Off' }, ...Array.from({ length: 15 }, (_, i) => ({ value: i + 1, label: `${i + 1} day${i ? 's' : ''}` }))];
+
+// Extra reminder days, and the UPI ID that WhatsApp reminders link to.
+function CollectingCard() {
+  const [p, setP] = useState(null);
+  const [upi, setUpi] = useState({ upiId: '', upiName: '' });
+  const [error, setError] = useState('');
+  const [saved, setSaved] = useState(false);
+  const { refresh } = useAuth();
+  useEffect(() => { api.getProfile().then((d) => { setP(d); setUpi({ upiId: d.upiId || '', upiName: d.upiName || '' }); }).catch((e) => setError(e.message)); }, []);
+  const save = async (d) => {
+    setError(''); setSaved(false);
+    try { const r = await api.updatePreferences(d); setP({ ...p, ...r }); refresh(); return true; } catch (e) { setError(e.message); return false; }
+  };
+  if (!p) return <ErrorNote>{error}</ErrorNote>;
+  return (
+    <Card className="space-y-5">
+      <h2 className="text-lg font-black">Collecting payments</h2>
+      <ErrorNote>{error}</ErrorNote>
+      <div className="space-y-3">
+        <h3 className="font-extrabold">Extra SMS reminders</h3>
+        <div className="grid max-w-md grid-cols-2 gap-4">
+          <Select label="Before the due date" value={p.remindBeforeDays} onChange={(e) => save({ remindBeforeDays: Number(e.target.value) })} options={DAYS} />
+          <Select label="After, if still unpaid" value={p.remindAfterDays} onChange={(e) => save({ remindAfterDays: Number(e.target.value) })} options={DAYS} />
+        </div>
+        <p className="text-sm font-semibold text-muted">One extra SMS each, on top of the one on the due date. The SMS switches above, on each category and on each person still apply.</p>
+      </div>
+      <form className="space-y-3 border-t border-line pt-5" onSubmit={async (e) => { e.preventDefault(); if (await save({ upiId: upi.upiId.trim(), upiName: upi.upiName.trim() })) setSaved(true); }}>
+        <h3 className="font-extrabold">UPI ID for WhatsApp reminders</h3>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="UPI ID" placeholder="name@bank" autoCapitalize="none" autoCorrect="off" value={upi.upiId} onChange={(e) => { setSaved(false); setUpi({ ...upi, upiId: e.target.value }); }} />
+          <Field label="Name shown to the payer" value={upi.upiName} onChange={(e) => { setSaved(false); setUpi({ ...upi, upiName: e.target.value }); }} />
+        </div>
+        <p className="text-sm font-semibold text-muted">"Remind on WhatsApp" then adds a link that opens the payer's UPI app with the amount filled in. Anyone with that link can see this name, UPI ID and the amount. Payments made this way still have to be recorded here. Leave the UPI ID empty to turn it off.</p>
+        <div className="flex items-center gap-3"><Button type="submit">Save</Button>{saved && <span role="status" className="font-bold">Saved.</span>}</div>
+      </form>
+    </Card>
+  );
+}
+
+function DevicesCard() {
+  const [msg, setMsg] = useState('');
+  const [error, setError] = useState('');
+  const run = async () => { setMsg(''); setError(''); try { await api.signOutOthers(); setMsg('Every other phone and computer is signed out.'); } catch (e) { setError(e.message); } };
+  return (
+    <Card className="space-y-3">
+      <h2 className="text-lg font-black">Signed-in devices</h2>
+      <p className="text-sm font-semibold text-muted">Lost a phone, or signed in somewhere you shouldn't have? This keeps you signed in here only. Changing your password does the same.</p>
+      <ErrorNote>{error}</ErrorNote>
+      {msg && <p role="status" className="font-bold">{msg}</p>}
+      <Button variant="secondary" onClick={run}>Sign out other devices</Button>
+    </Card>
+  );
+}
+
 function PasswordCard() {
   const [f, setF] = useState({ currentPassword: '', newPassword: '', confirm: '' });
   const [error, setError] = useState('');
@@ -56,7 +111,7 @@ function PasswordCard() {
         <Field label="New password (min 8 characters)" type="password" value={f.newPassword} onChange={set('newPassword')} autoComplete="new-password" />
         <Field label="Confirm new password" type="password" value={f.confirm} onChange={set('confirm')} autoComplete="new-password" />
         <ErrorNote>{error}</ErrorNote>
-        {ok && <p role="status" className="font-bold">Password updated.</p>}
+        {ok && <p role="status" className="font-bold">Password updated. Other devices are signed out.</p>}
         <Button type="submit">Update password</Button>
       </form>
     </Card>
@@ -84,15 +139,15 @@ function FamilyCard() {
     run(async () => { await api.updateMember(m.id, { password: v }); setPw({ ...pw, [m.id]: '' }); });
   };
   const cols = [
-    { key: 'name', header: 'Name' },
-    { key: 'username', header: 'Username' },
-    { key: 'active', header: 'Status', render: (m) => (m.active ? 'Enabled' : 'Disabled') },
-    { key: 'reset', header: 'Reset password', render: (m) => (
+    { key: 'name', m: 'title', header: 'Name' },
+    { key: 'username', m: 'plain', header: 'Username' },
+    { key: 'active', m: 'amount', header: 'Status', render: (m) => (m.active ? 'Enabled' : 'Disabled') },
+    { key: 'reset', m: 'act', header: 'Reset password', render: (m) => (
       <span className="flex gap-2">
         <input aria-label={`New password for ${m.username}`} className="field !py-1" type="text" autoComplete="off" placeholder="Min 8 characters" value={pw[m.id] || ''} onChange={(e) => setPw({ ...pw, [m.id]: e.target.value })} />
         <Button className="!px-3 !py-1 text-sm" onClick={() => reset(m)}>Reset</Button>
       </span>) },
-    { key: 'toggle', header: '', render: (m) => <Button className="!px-3 !py-1 text-sm" onClick={() => run(() => api.updateMember(m.id, { active: !m.active }))}>{m.active ? 'Disable' : 'Enable'}</Button> },
+    { key: 'toggle', m: 'act', header: '', render: (m) => <Button className="!px-3 !py-1 text-sm" onClick={() => run(() => api.updateMember(m.id, { active: !m.active }))}>{m.active ? 'Disable' : 'Enable'}</Button> },
   ];
   return (
     <Card className="space-y-4">
@@ -100,7 +155,7 @@ function FamilyCard() {
       <p className="font-semibold text-muted">Each family member gets a separate, empty workspace. They must change the starting password at first login.</p>
       <form onSubmit={create} className="grid gap-3 sm:grid-cols-4 sm:items-end" noValidate>
         <Field label="Name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
-        <Field label="Username" value={f.username} onChange={(e) => setF({ ...f, username: e.target.value })} autoComplete="off" />
+        <Field label="Username" value={f.username} onChange={(e) => setF({ ...f, username: e.target.value })} autoComplete="off" autoCapitalize="none" autoCorrect="off" />
         <Field label="Starting password (min 8)" type="text" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} autoComplete="off" />
         <Button type="submit">Create account</Button>
       </form>
@@ -135,8 +190,14 @@ export default function SettingsPage() {
     <div className="space-y-6">
       <PageHeader title="Settings" sub={user?.name} />
       <Card><ThemeSwitch /></Card>
+      <Card className="flex flex-wrap items-center justify-between gap-3">
+        <div><h2 className="text-lg font-black">Change history</h2><p className="text-sm font-semibold text-muted">What was added, changed or deleted, and Restore for deleted entries</p></div>
+        <Link className="btn" to="/settings/history">Open</Link>
+      </Card>
       <SmsRemindersCard />
+      <CollectingCard />
       <PasswordCard />
+      <DevicesCard />
       <ArchivedCard />
       {user?.role === 'ADMIN' && <FamilyCard />}
     </div>

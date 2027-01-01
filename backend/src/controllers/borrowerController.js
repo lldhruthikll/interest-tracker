@@ -1,47 +1,61 @@
-const { syncLoanInterestRecords } = require('../services/interestService');
+const { syncAllActiveLoans, syncLoanInterestRecords, getDueDatesForLoan, interestDuePaise, REPAYMENTS } = require('../services/interestService');
 const { toPaise } = require('../lib/money');
 const { todayIST, toDbDate, toDateOnly, periodOf, addMonths, clampDay } = require('../lib/dates');
-const { parseId, ValidationError } = require('../lib/errors');
+const { HttpError, parseId, ValidationError, fields } = require('../lib/errors');
+const { requireOwned } = require('../lib/ownerDb');
+const { dueMessage } = require('../services/collect');
+const { normalizePhone, monthLabel, dayLabel } = require('./reminderController');
+const { logDelete } = require('../services/history');
+const { phoneIds, literal } = require('./searchController');
 
-// Next due date for a loan's due day, today (IST) counting as not yet passed.
-function nextDueFor(dueDay, today) {
-  const thisMonth = clampDay(periodOf(today), dueDay);
-  return thisMonth >= today ? thisMonth : clampDay(addMonths(periodOf(today), 1), dueDay);
+// A loan's next due date that is not paid yet, today (IST) counting as not yet passed. The first is a month after the start.
+function nextDueFor(loan, today) {
+  const paid = new Set(loan.interestRecords.filter((r) => r.status === 'PAID').map((r) => toDateOnly(r.dueDate)));
+  const thisMonth = clampDay(periodOf(today), loan.dueDay);
+  const next = thisMonth >= today ? thisMonth : clampDay(addMonths(periodOf(today), 1), loan.dueDay);
+  const first = clampDay(addMonths(periodOf(toDateOnly(loan.startDate)), 1), loan.dueDay);
+  let due = first > next ? first : next;
+  while (paid.has(due)) due = clampDay(addMonths(periodOf(due), 1), loan.dueDay);
+  return due;
 }
 
 const pendingPaise = (records) => records.reduce((sum, r) => sum + toPaise(r.amount) - toPaise(r.paidAmount), 0);
+// a month part-paid ahead is not owed yet
+const dueBy = (records, today) => records.filter((r) => toDateOnly(r.dueDate) <= today);
 
 async function getBorrowers(req, res) {
-  const { search } = req.query;
+  if (typeof (req.query.search ?? '') !== 'string') throw new ValidationError('search must be text');
+  const search = (req.query.search ?? '').trim();
 
   const where = search
     ? {
         OR: [
-          { name: { contains: search, mode: 'insensitive' } },
-          { phone: { contains: search, mode: 'insensitive' } },
+          { name: { contains: literal(search), mode: 'insensitive' } },
+          { phone: { contains: literal(search) } },
+          { id: { in: await phoneIds(req.db, 'borrower', search) } },
         ],
       }
     : {};
 
+  await syncAllActiveLoans(req.db);
   const borrowers = await req.db.borrower.findMany({
     where,
     orderBy: { name: 'asc' },
     include: {
       loans: {
+        orderBy: { id: 'asc' },
         include: {
           interestRecords: true,
         },
       },
       payments: {
-        orderBy: { paymentDate: 'desc' },
+        orderBy: [{ paymentDate: 'desc' }, { id: 'desc' }],
         take: 5,
       },
     },
   });
 
-  // Sync interest records for active loans and format response
-  const formattedBorrowers = await Promise.all(
-    borrowers.map(async (borrower) => {
+  const formattedBorrowers = borrowers.map((borrower) => {
       let totalPrincipal = 0; // paise
       let totalMonthlyInterest = 0; // paise
       let totalPendingInterest = 0; // paise
@@ -55,17 +69,9 @@ async function getBorrowers(req, res) {
           totalPrincipal += toPaise(loan.principal);
           totalMonthlyInterest += toPaise(loan.monthlyInterest);
 
-          // Sync interest records
-          await syncLoanInterestRecords(req.db, loan.id);
+          totalPendingInterest += pendingPaise(dueBy(loan.interestRecords, today));
 
-          // Fetch fresh interest records after sync
-          const records = await req.db.interestRecord.findMany({
-            where: { loanId: loan.id },
-          });
-
-          totalPendingInterest += pendingPaise(records);
-
-          const nextDue = nextDueFor(loan.dueDay, today);
+          const nextDue = nextDueFor(loan, today);
           if (!earliestNextDueDate || nextDue < earliestNextDueDate) {
             earliestNextDueDate = nextDue;
           }
@@ -85,23 +91,23 @@ async function getBorrowers(req, res) {
         totalPendingInterest: totalPendingInterest / 100,
         nextDueDate: earliestNextDueDate && toDbDate(earliestNextDueDate),
       };
-    })
-  );
+    });
 
   return res.json(formattedBorrowers);
 }
 
 const profileInclude = {
   loans: {
-    orderBy: { startDate: 'desc' },
+    orderBy: [{ startDate: 'desc' }, { id: 'desc' }],
     include: {
       interestRecords: {
         orderBy: { dueDate: 'asc' },
       },
+      ...REPAYMENTS,
     },
   },
   payments: {
-    orderBy: { paymentDate: 'desc' },
+    orderBy: [{ paymentDate: 'desc' }, { id: 'desc' }],
     include: {
       allocations: {
         include: {
@@ -145,29 +151,42 @@ async function getBorrowerById(req, res) {
 
     const pendingForLoan = pendingPaise(loan.interestRecords);
     if (isLoanActive) {
-      totalPendingAmount += pendingForLoan;
+      totalPendingAmount += pendingPaise(dueBy(loan.interestRecords, today));
     }
 
-    const nextDue = nextDueFor(loan.dueDay, today);
+    const nextDue = nextDueFor(loan, today);
 
     if (isLoanActive && (!earliestNextDueDate || nextDue < earliestNextDueDate)) {
       earliestNextDueDate = nextDue;
     }
 
-    // every month on the ledger is paid: offer the next one for "Mark paid early"
-    const last = loan.interestRecords.map((r) => toDateOnly(r.dueDate)).sort().pop() ?? toDateOnly(loan.startDate);
-    const upcoming = isLoanActive && pendingForLoan === 0 && clampDay(addMonths(periodOf(last), 1), Number(toDateOnly(loan.startDate).slice(8, 10)));
+    // The coming months that are not on the ledger, in the order money goes to them. A month paid ahead can have a gap before it.
+    const have = new Set(loan.interestRecords.map((r) => toDateOnly(r.dueDate)));
+    const last = [today, ...have].sort().pop();
+    const free = isLoanActive ? getDueDatesForLoan(toDateOnly(loan.startDate), clampDay(addMonths(periodOf(last), 4), 31)).filter((due) => due > today && !have.has(due)) : [];
 
     return {
       ...loan,
-      upcomingDueDate: upcoming || null,
-      pendingAmount: pendingForLoan / 100,
+      upcomingDueDate: (pendingForLoan === 0 && free[0]) || null, // for "Mark paid early", once everything on the ledger is paid
+      // the next months not on the ledger yet: a principal repayment can make the first one cost less than the rest
+      upcoming: free.slice(0, 3).map((dueDate) => ({ dueDate, amount: interestDuePaise(loan, dueDate) / 100 })),
+      pendingAmount: pendingPaise(dueBy(loan.interestRecords, today)) / 100,
       nextDueDate: toDbDate(nextDue),
     };
   });
 
+  // months due up to today on active loans, oldest first; two loans due the same month become one
+  const owed = new Map();
+  for (const r of updatedBorrower.loans.filter((l) => l.status === 'ACTIVE').flatMap((l) => l.interestRecords)
+    .filter((r) => toDateOnly(r.dueDate) <= today).sort((x, y) => x.dueDate - y.dueDate)) {
+    const label = monthLabel(toDateOnly(r.dueDate).slice(0, 7));
+    owed.set(label, (owed.get(label) ?? 0) + toPaise(r.amount) - toPaise(r.paidAmount));
+  }
+
   return res.json({
     ...updatedBorrower,
+    whatsapp: dueMessage({ owner: req.user, name: borrower.name, phone: borrower.phone, normalizePhone, dayLabel,
+      items: [...owed].map(([label, paise]) => ({ label, paise })) }),
     loans: formattedLoans,
     summary: {
       totalPrincipal: totalPrincipal / 100,
@@ -179,44 +198,33 @@ async function getBorrowerById(req, res) {
 }
 
 async function createBorrower(req, res) {
-  const { name, phone, address, notes } = req.body;
-
-  if (!name || !phone) throw new ValidationError('Name and Phone are required');
-
-  const newBorrower = await req.db.borrower.create({
-    data: {
-      name,
-      phone,
-      address: address || null,
-      notes: notes || null,
-    },
-  });
+  const newBorrower = await req.db.borrower.create({ data: fields(req.body, { name: 'text', phone: 'text', address: 'opt', notes: 'opt' }) });
 
   return res.status(201).json(newBorrower);
 }
 
 async function updateBorrower(req, res) {
   const id = parseId(req.params.id);
-  const { name, phone, address, notes, smsReminders } = req.body;
-  if (smsReminders !== undefined && typeof smsReminders !== 'boolean') throw new ValidationError('smsReminders must be true or false');
-
   // Not owned -> P2025 -> 404
   const updated = await req.db.borrower.update({
     where: { id },
-    data: {
-      ...(name && { name }),
-      ...(phone && { phone }),
-      ...(address !== undefined && { address }),
-      ...(notes !== undefined && { notes }),
-      ...(smsReminders !== undefined && { smsReminders }),
-    },
+    data: fields(req.body, { name: 'text', phone: 'text', address: 'opt', notes: 'opt', smsReminders: 'bool' }, true),
   });
 
   return res.json(updated);
 }
 
 async function deleteBorrower(req, res) {
-  await req.db.borrower.delete({ where: { id: parseId(req.params.id) } }); // not owned -> P2025 -> 404
+  const id = parseId(req.params.id);
+  await req.db.$transaction(async (tx) => {
+    const row = await requireOwned(tx, 'borrower', id);
+    await tx.$queryRaw`SELECT id FROM "Borrower" WHERE id = ${id} FOR UPDATE`; // a loan being added right now waits, then fails
+    if (await tx.loan.count({ where: { borrowerId: id } }) || await tx.payment.count({ where: { borrowerId: id } })) {
+      throw new HttpError(409, 'This borrower has loans or payments, so they cannot be deleted. Close their loans instead.');
+    }
+    await logDelete(tx, 'Borrower', row, { row });
+    await tx.borrower.delete({ where: { id } });
+  });
   return res.json({ message: 'Borrower deleted successfully' });
 }
 

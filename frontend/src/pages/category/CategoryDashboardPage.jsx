@@ -47,13 +47,13 @@ export default function CategoryDashboardPage() {
     .some((v) => v && String(v).toLowerCase().includes(needle))) : units;
 
   const columns = [
-    { key: 'unitName', header: L.unit, render: (u) => (u.agreementId
+    { key: 'unitName', m: 'title', header: L.unit, render: (u) => (u.agreementId
       ? <Link className="font-extrabold text-ink underline" to={`/agreements/${u.agreementId}`}>{u.unitName}</Link>
       : <button type="button" className="font-extrabold text-ink underline" onClick={() => setMoveIn({ unitId: u.unitId })}>{u.unitName}</button>) },
-    ...(L.place ? [{ key: 'placeName', header: L.place }] : []),
-    { key: 'payer', header: L.payer, render: (u) => u.payer?.name || '—' },
-    { key: 'amount', header: 'Amount', align: 'right', render: (u) => formatINR(u.amount) },
-    { key: 'status', header: 'Status', render: (u) => <StatusPill status={u.status} /> },
+    ...(L.place ? [{ key: 'placeName', m: 'plain', header: L.place }] : []),
+    { key: 'payer', m: 'strong', header: L.payer, render: (u) => u.payer?.name || '—' },
+    { key: 'amount', m: 'amount', header: 'Amount', align: 'right', render: (u) => formatINR(u.amount) },
+    { key: 'status', m: 'pill', header: 'Status', render: (u) => <StatusPill status={u.status} /> },
   ];
 
   return (
@@ -73,7 +73,7 @@ export default function CategoryDashboardPage() {
           options={[{ value: '', label: `All ${plural(L.place.toLowerCase())}` }, ...data.places.map((p) => ({ value: String(p.id), label: p.name }))]} />
       )}
 
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <div className="stats grid grid-cols-2 gap-4 lg:grid-cols-4">
         <StatCard label="Received this month" value={formatINR(s.collectedThisMonth)} note={`of ${formatINR(s.dueThisMonth)} billed for ${periodLabel(todayIST().slice(0, 7)).slice(0, 3)}`} tone="paid" />
         <StatCard label="Total collected" value={formatINR(s.collectedTotal)}
           note={`${formatINR(s.collectedTotal - s.expensesTotal)} after expenses${placeName ? ` for ${placeName}` : ''}`} tone="paid" />

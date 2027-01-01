@@ -9,7 +9,7 @@ export const Progress = ({ c }) => {
   return (
     <div className="space-y-1">
       <div className="h-2 rounded-full bg-line" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={`${pct}% repaid`}>
-        <div className="h-2 rounded-full bg-accent" style={{ width: `${pct}%` }} />
+        <div className="grow-x h-2 rounded-full bg-accent" style={{ width: `${pct}%` }} />
       </div>
       <div className="text-sm font-semibold text-muted tabnum">{formatINR(c.left)} left of {formatINR(c.borrowed)} · {pct}% repaid</div>
     </div>
@@ -58,11 +58,11 @@ export default function OwePage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Money I owe" sub="People I borrowed from, and what I've repaid">
+      <PageHeader inline title="Money I owe" sub="People I borrowed from, and what I've repaid">
         <Button onClick={() => setAdding(true)}>+ Add person I owe</Button>
       </PageHeader>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+      <div className="stats grid grid-cols-2 gap-4 sm:grid-cols-3">
         <StatCard label="Total still owed" value={formatINR(t.owed)} tone="overdue" />
         <StatCard label="Repaid so far" value={formatINR(t.repaid)} tone="paid" />
         <StatCard label="Repaid this month" value={formatINR(t.repaidThisMonth)} tone="partial" />
@@ -70,16 +70,16 @@ export default function OwePage() {
 
       <Card>
         <Table columns={[
-          { key: 'name', header: 'Person', render: name },
+          { key: 'name', m: 'title', header: 'Person', render: name },
           { key: 'borrowed', header: 'Borrowed', align: 'right', render: (c) => formatINR(c.borrowed) },
           { key: 'repaid', header: 'Repaid', align: 'right', render: (c) => formatINR(c.repaid) },
-          { key: 'left', header: 'Left', align: 'right', render: (c) => (c.left > 0 ? <b>{formatINR(c.left)}</b> : <StatusPill status="Cleared" />) },
+          { key: 'left', m: 'amount', header: 'Left', align: 'right', render: (c) => (c.left > 0 ? <b>{formatINR(c.left)}</b> : <StatusPill status="Cleared" />) },
           { key: 'last', header: 'Last paid', render: (c) => (c.lastPaid ? formatAnyDate(c.lastPaid) : '—') },
         ]} rows={creditors} empty="No one yet. Add the first person you owe." />
       </Card>
 
       {creditors.length > 0 && (
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="hidden gap-4 sm:grid md:grid-cols-2">
           {creditors.map((c) => (
             <Card key={c.id} className="space-y-3">
               <div className="flex items-baseline justify-between gap-3">

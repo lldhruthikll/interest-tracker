@@ -39,7 +39,7 @@ export default function CategorySettingsPage() {
 
   return (
     <div className="max-w-xl space-y-6">
-      <PageHeader title={`${cat.name} settings`} sub={cat.archived ? 'Archived' : undefined}>
+      <PageHeader inline title={`${cat.name} settings`} sub={cat.archived ? 'Archived' : undefined}>
         <Link className="btn" to={`/c/${cat.id}/manage`}>Manage {cat.placeLabel || cat.unitLabel}</Link>
       </PageHeader>
       <ErrorNote>{error}</ErrorNote>

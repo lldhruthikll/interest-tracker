@@ -27,7 +27,7 @@ test.beforeEach(async () => {
   await loan(1000, '2026-09-05'); // due 5th: Oct, Nov on the ledger
   await loan(500, '2026-10-31'); // due month end: Nov 30 still ahead
   closing = (await loan(300, '2026-09-05')).id;
-  await A('PUT', `/loans/${closing}/status`, { status: 'CLOSED' });
+  await prisma.loan.update({ where: { id: closing }, data: { status: 'CLOSED' } }); // closed before settlements existed
 });
 
 test('a future month shows what each active loan will owe; closed loans do not count', async () => {
@@ -39,8 +39,8 @@ test('a future month shows what each active loan will owe; closed loans do not c
 
 test('the current month includes dues later this month', async () => {
   const d = await month(2026, 11);
-  const closedNov = 300; // already on the ledger when that loan was closed
-  assert.equal(d.selectedMonthSummary.totalExpected - 1500, (await prisma.interestRecord.count({ where: { loanId: closing, dueDate: new Date('2026-11-05') } })) * closedNov);
+  assert.equal(await prisma.interestRecord.count({ where: { loanId: closing, dueDate: new Date('2026-11-05') } }), 1); // on the ledger, but nobody owes it: the loan is closed
+  assert.equal(d.selectedMonthSummary.totalExpected, 1500);
   assert.equal(d.monthlyTrend.at(-1).totalExpected, d.selectedMonthSummary.totalExpected);
 });
 

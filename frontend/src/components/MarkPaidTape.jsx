@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { periodLabel } from '../lib/format';
+import { amountsHidden, periodLabel } from '../lib/format';
 import { amountAt, describe, fractionOf, split } from '../lib/tape';
 
 export { describe, notesFor, stepFor } from '../lib/tape';
@@ -7,7 +7,6 @@ export { describe, notesFor, stepFor } from '../lib/tape';
 // "Mark paid" gauge: an adding-machine tape that works out each month's sum and carries any extra into the
 // next month. months: [{ period: 'YYYY-MM', due, paid }] in the order the backend pays them (rupees).
 
-const num = (n) => Math.round(n).toLocaleString('en-IN');
 const reduceMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
 // Follows `target` on a spring (stiffness 170, damping 22) so the tape glides and settles.
@@ -39,6 +38,8 @@ const Line = ({ n, t }) => <div className="tape-line"><b>{n}</b><span>{t}</span>
 
 export default function MarkPaidTape({ months, amount, onAmount, step = 1 }) {
   const target = Math.max(0, Number(amount) || 0);
+  const digits = [target, ...months.flatMap((m) => [m.due, m.paid])].some((x) => x % 1) ? 2 : 0; // paise only when a figure has some
+  const num = (n) => (amountsHidden() ? '••••' : (Number(n.toFixed(digits)) || 0).toLocaleString('en-IN', { minimumFractionDigits: digits }));
   const rows = split(months, Math.max(0, useSpring(target)));
   const capTotal = split(months, Infinity).reduce((s, m) => s + m.cap, 0);
   const beyond = Math.max(0, target - capTotal);
@@ -58,7 +59,7 @@ export default function MarkPaidTape({ months, amount, onAmount, step = 1 }) {
 
   return (
     <div className="tape-wrap" role="slider" tabIndex={0} aria-label="Amount received"
-      aria-valuemin={0} aria-valuemax={capTotal} aria-valuenow={target} aria-valuetext={describe(months, target)}
+      aria-valuemin={0} aria-valuemax={amountsHidden() ? 0 : capTotal} aria-valuenow={amountsHidden() ? 0 : target} aria-valuetext={describe(months, target)}
       onKeyDown={key}
       onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); drag.current = { y: e.clientY, f0: fractionOf(months, target) }; }}
       onPointerMove={(e) => { if (e.currentTarget.hasPointerCapture(e.pointerId)) fromPointer(e); }}>

@@ -13,12 +13,13 @@ function EditModal({ edit, labels, onClose, onSave }) {
   const [amount, setAmount] = useState(edit.item?.defaultAmount ?? '');
   const [extra, setExtra] = useState((isUnitKind(edit) ? edit.item?.notes : edit.item?.address) || '');
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
   const isUnit = edit.kind === 'unit';
   const label = isUnit ? labels.unit : labels.place;
   const submit = async (e) => {
     e.preventDefault();
-    setError('');
-    try { await onSave(isUnit ? { name: name.trim(), defaultAmount: amount, notes: extra.trim() } : { name: name.trim(), address: extra.trim() }); } catch (err) { setError(err.message); }
+    setError(''); setBusy(true);
+    try { await onSave(isUnit ? { name: name.trim(), defaultAmount: amount, notes: extra.trim() } : { name: name.trim(), address: extra.trim() }); } catch (err) { setError(err.message); setBusy(false); }
   };
   return (
     <Modal open title={`${edit.item ? 'Edit' : 'Add'} ${label.toLowerCase()}`} onClose={onClose}>
@@ -29,7 +30,7 @@ function EditModal({ edit, labels, onClose, onSave }) {
         <Field label={isUnit ? 'Notes (optional)' : 'Address (optional)'} value={extra} onChange={(e) => setExtra(e.target.value)} />
         <div className="flex justify-end gap-3">
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button type="submit">Save</Button>
+          <Button type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save'}</Button>
         </div>
       </form>
     </Modal>
@@ -82,7 +83,7 @@ export default function ManagePlacesPage() {
         <Card key={p.id} className="space-y-4">
           {!flat && <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-lg font-black">{p.name} {p.archived && <StatusPill status="Archived" />}</h2>
-            <div className="flex flex-wrap gap-2">
+            <div className="actions flex w-full flex-wrap gap-2 sm:w-auto">
               <Button className="!px-3 !py-1.5 text-sm" onClick={() => setEdit({ kind: 'place', item: p })}>Edit</Button>
               <Button className="!px-3 !py-1.5 text-sm" onClick={() => act(() => api.updatePlace(p.id, { archived: !p.archived }))}>{p.archived ? 'Restore' : 'Archive'}</Button>
               <Button variant="secondary" className="!px-3 !py-1.5 text-sm" onClick={() => remove(`${p.name} and its ${cat.unitLabel.toLowerCase()}`, () => api.deletePlace(p.id))}>Delete</Button>
@@ -98,7 +99,7 @@ export default function ManagePlacesPage() {
                     {u.archived ? <StatusPill status="Archived" /> : u.agreement && <span className="text-sm font-semibold text-muted">· {u.agreement.payer?.name}</span>}
                     <div className="text-sm font-semibold text-muted tabnum">Default {formatINR(u.defaultAmount)} / month</div>
                   </div>
-                  <div className="flex gap-2">
+                  <div className="even flex w-full gap-2 sm:w-auto">
                     <Button className="!px-3 !py-1.5 text-sm" onClick={() => setEdit({ kind: 'unit', placeId: p.id, item: u })}>Edit</Button>
                     <Button className="!px-3 !py-1.5 text-sm" onClick={() => act(() => api.updateUnit(u.id, { archived: !u.archived }))}>{u.archived ? 'Restore' : 'Archive'}</Button>
                     <Button variant="secondary" className="!px-3 !py-1.5 text-sm" onClick={() => remove(u.name, () => api.deleteUnit(u.id))}>Delete</Button>

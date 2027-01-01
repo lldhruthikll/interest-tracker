@@ -55,7 +55,7 @@ test('new member must change password before owner routes', async () => {
   assert.deepEqual([wrong.status, wrong.body], [400, { error: 'Current password is incorrect' }]);
   const ok = await api(srv.url, '/api/auth/change-password', { method: 'POST', token: m.token, body: { currentPassword: 'temp12345', newPassword: 'newpass123' } });
   assert.equal(ok.status, 200);
-  assert.equal((await api(srv.url, '/api/borrowers', { token: m.token })).status, 200);
+  assert.equal((await api(srv.url, '/api/borrowers', { token: ok.body.token })).status, 200);
 });
 
 test('duplicate username -> 409; MEMBER on /admin/members -> 403', async () => {

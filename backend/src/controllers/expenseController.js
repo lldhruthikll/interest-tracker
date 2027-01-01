@@ -4,6 +4,7 @@ const { parseAmountPaise, fromPaise, toPaise } = require('../lib/money');
 const { toDateOnly, toDbDate, addMonths } = require('../lib/dates');
 const { requireOwned } = require('../lib/ownerDb');
 const { dateParam } = require('./debtController');
+const { logDelete } = require('../services/history');
 
 const withPlace = { include: { place: { select: { name: true } } } };
 const view = (e) => ({ id: e.id, amount: e.amount, date: toDateOnly(e.date), description: e.description,
@@ -45,8 +46,11 @@ async function updateExpense(req, res) {
 }
 
 async function deleteExpense(req, res) {
-  const { id } = await requireOwned(req.db, 'expense', parseId(req.params.id));
-  await req.db.expense.delete({ where: { id } });
+  await req.db.$transaction(async (tx) => {
+    const row = await requireOwned(tx, 'expense', parseId(req.params.id));
+    await logDelete(tx, 'Expense', row, { row });
+    await tx.expense.delete({ where: { id: row.id } });
+  });
   res.json({ deleted: true });
 }
 

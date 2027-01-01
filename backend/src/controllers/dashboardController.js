@@ -1,4 +1,4 @@
-const { syncAllActiveLoans, getDueDatesForLoan, periodNameOf } = require('../services/interestService');
+const { syncAllActiveLoans, getDueDatesForLoan, periodNameOf, interestDuePaise, REPAYMENTS } = require('../services/interestService');
 const { toPaise } = require('../lib/money');
 const { todayIST, addDays, addMonths, toDateOnly, toDbDate, clampDay } = require('../lib/dates');
 const { ValidationError } = require('../lib/errors');
@@ -15,11 +15,13 @@ async function getDashboardStats(req, res) {
   // Fetch active loans with borrower and interest records
   const activeLoans = await req.db.loan.findMany({
     where: { status: 'ACTIVE' },
+    orderBy: { id: 'asc' },
     include: {
       borrower: true,
       interestRecords: {
         orderBy: { dueDate: 'asc' },
       },
+      ...REPAYMENTS,
     },
   });
 
@@ -28,7 +30,6 @@ async function getDashboardStats(req, res) {
   let totalPendingInterest = 0; // paise
 
   let todaysDueAmount = 0; // paise
-  let todaysDueCount = 0;
   const todaysDueList = [];
 
   const overdueList = [];
@@ -43,7 +44,7 @@ async function getDashboardStats(req, res) {
       const pendingAmount = pendingPaise / 100;
       const recordDateStr = toDateOnly(record.dueDate);
 
-      if (pendingPaise > 0) {
+      if (pendingPaise > 0 && recordDateStr <= todayStr) { // a month part-paid ahead is not owed yet
         totalPendingInterest += pendingPaise;
       }
 
@@ -64,7 +65,6 @@ async function getDashboardStats(req, res) {
       // Check if Due Today
       if (recordDateStr === todayStr && pendingAmount > 0) {
         todaysDueAmount += pendingPaise;
-        todaysDueCount++;
         todaysDueList.push({
           recordId: record.id,
           borrowerId: loan.borrower.id,
@@ -124,12 +124,13 @@ async function getDashboardStats(req, res) {
         phone: loan.borrower.phone,
         loanId: loan.id,
         dueDate: due,
-        amount: loan.monthlyInterest,
-        pendingAmount: Number(loan.monthlyInterest),
+        amount: interestDuePaise(loan, due) / 100,
+        pendingAmount: interestDuePaise(loan, due) / 100,
         periodName: periodNameOf(due),
       });
     }
   }
+  const people = (list) => new Set(list.map((i) => i.borrowerId)).size;
   upcomingList.sort((x, y) => new Date(x.dueDate) - new Date(y.dueDate));
 
   // Interest received, same rule as the overview: allocations by payment date (IST month); closed loans count.
@@ -137,6 +138,7 @@ async function getDashboardStats(req, res) {
   const received = async (where) => toPaise((await req.db.paymentAllocation.aggregate({ where, _sum: { amount: true } }))._sum.amount ?? 0) / 100;
   const lendingOnly = { categoryId: null };
   const spent = await expenseTotals(req.db, lendingOnly, month);
+  const returned = await req.db.principalRepayment.aggregate({ _sum: { amount: true, writtenOff: true } });
 
   return res.json({
     expenses: await listExpenses(req.db, lendingOnly),
@@ -146,13 +148,15 @@ async function getDashboardStats(req, res) {
       expensesTotal: spent.total,
       expensesThisMonth: spent.thisMonth,
       todaysDueAmount: todaysDueAmount / 100,
-      todaysDueCount,
-      overdueCount: overdueList.length,
+      todaysDueCount: people(todaysDueList),
+      overdueCount: people(overdueList),
       totalOverdueAmount: overdueList.reduce((sum, item) => sum + toPaise(item.pendingAmount), 0) / 100,
       upcomingCount: upcomingList.length,
       totalPendingInterest: totalPendingInterest / 100,
       totalPrincipalLent: totalPrincipalLent / 100,
       totalActiveLoans,
+      principalReturned: toPaise(returned._sum.amount ?? 0) / 100, // closed loans too; never part of collectedTotal
+      principalWrittenOff: toPaise(returned._sum.writtenOff ?? 0) / 100,
     },
     todaysDue: todaysDueList,
     overdue: overdueList,
@@ -170,15 +174,16 @@ async function getMonthlyAnalytics(req, res) {
   const month = Number(qm ?? today.slice(5, 7));
 
   // --- 12-Month Trend (raw SQL for month grouping) ---
+  // Nobody owes the unpaid months of a closed loan: only what was paid on them counts.
   const trend = await req.db.$queryRaw`
     SELECT
-      EXTRACT(YEAR FROM "dueDate")::int  AS year,
-      EXTRACT(MONTH FROM "dueDate")::int AS month,
-      SUM(amount)::float                  AS "totalExpected",
-      SUM("paidAmount")::float            AS "totalCollected",
-      (SUM(amount) - SUM("paidAmount"))::float AS "totalPending"
-    FROM "InterestRecord"
-    WHERE "ownerId" = ${req.user.id}
+      EXTRACT(YEAR FROM r."dueDate")::int  AS year,
+      EXTRACT(MONTH FROM r."dueDate")::int AS month,
+      SUM(CASE WHEN l.status = 'ACTIVE' THEN r.amount ELSE r."paidAmount" END)::float AS "totalExpected",
+      SUM(r."paidAmount")::float          AS "totalCollected",
+      SUM(CASE WHEN l.status = 'ACTIVE' THEN r.amount - r."paidAmount" ELSE 0 END)::float AS "totalPending"
+    FROM "InterestRecord" r JOIN "Loan" l ON l.id = r."loanId"
+    WHERE r."ownerId" = ${req.user.id}
     GROUP BY year, month
     ORDER BY year, month
   `;
@@ -186,12 +191,12 @@ async function getMonthlyAnalytics(req, res) {
   // Months not on the ledger yet (records are created on their due date, or when paid early) come from the
   // schedule of active loans, up to the selected month: expected and pending, nothing collected.
   const period = `${year}-${String(month).padStart(2, '0')}`;
-  const activeLoans = await req.db.loan.findMany({ where: { status: 'ACTIVE' },
-    include: { borrower: true, interestRecords: { select: { dueDate: true } } } });
+  const activeLoans = await req.db.loan.findMany({ where: { status: 'ACTIVE' }, orderBy: { id: 'asc' },
+    include: { borrower: true, interestRecords: { select: { dueDate: true } }, ...REPAYMENTS } });
   const scheduled = activeLoans.flatMap((loan) => {
     const have = new Set(loan.interestRecords.map((r) => toDateOnly(r.dueDate)));
     return getDueDatesForLoan(toDateOnly(loan.startDate), clampDay(period, 31)).filter((due) => !have.has(due))
-      .map((due) => ({ loan, period: due.slice(0, 7), amount: loan.monthlyInterest, paidAmount: 0 }));
+      .map((due) => ({ loan, period: due.slice(0, 7), amount: interestDuePaise(loan, due) / 100, paidAmount: 0 }));
   });
 
   // Build a full 12-month window (last 12 months from selected year/month)
@@ -213,16 +218,18 @@ async function getMonthlyAnalytics(req, res) {
   }
 
   // --- Selected Month Summary ---
-  const selectedRecords = await req.db.interestRecord.findMany({
+  const selectedRecords = (await req.db.interestRecord.findMany({
+    orderBy: { id: 'asc' },
     where: {
       dueDate: { gte: toDbDate(`${period}-01`), lte: toDbDate(clampDay(period, 31)) },
+      status: { not: 'WAIVED' },
     },
     include: {
       loan: {
         include: { borrower: true },
       },
     },
-  });
+  })).map((r) => (r.loan.status === 'ACTIVE' ? r : { ...r, amount: r.paidAmount })).filter((r) => toPaise(r.amount) > 0);
   selectedRecords.push(...scheduled.filter((r) => r.period === period));
 
   const sumPaise = (f) => selectedRecords.reduce((s, r) => s + f(r), 0);

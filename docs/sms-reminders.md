@@ -8,7 +8,14 @@ Each day at 09:00 IST, FinLedger texts everyone whose payment is due **that day*
 - **Borrowers (Lending), for monthly interest.** "Earlier unpaid" covers all of that borrower's active loans:
   > Hi Ramesh, your Nov 2026 interest of Rs 2,000 is due today. Earlier unpaid interest: Rs 2,000. Total due: Rs 4,000.
 
-"Earlier unpaid" and "Total due" only appear when something from before today is still unpaid. A borrower with two loans due the same day gets two texts.
+"Earlier unpaid" and "Total due" only appear when something from before today is still unpaid. A borrower with two loans due the same day gets one text with both added up.
+
+**Optional extra texts** (Settings → Collecting payments, off by default), one each:
+
+- Up to 15 days **before** the due date. Money already paid towards that month is taken off, and a month paid in full gets no text:
+  > Hi Ravi, your Dec 2026 rent of Rs 7,500 for A-1 is due on 5 Dec 2026.
+- Up to 15 days **after** it, if that month is still unpaid:
+  > Hi Asha, your Nov 2026 interest of Rs 1,000 was due on 5 Nov 2026 and is not paid yet.
 
 Amounts are written "Rs", not "₹": a single "₹" switches the whole SMS to Unicode, which fits 70 characters per part instead of 160.
 
@@ -41,13 +48,13 @@ gateway phone's daily trigger, 09:00 IST (GitHub Actions as late backup) ──P
 
 - Only accounts that switched on **Settings → SMS reminders and receipts** (off by default). This is the master switch. One phone sends for every account that switches it on.
 - Only categories with **Send due-date reminders** ticked (category settings page), and borrowers only while that box is ticked in the **SMS** card on the Lending page. Both are on by default.
-- Active agreements and active loans with a due dated today (IST) that still has money unpaid.
+- Active agreements and active loans with a due dated today (IST), or on a day the extra texts cover, that still has money unpaid.
 - The phone number on the tenant's or borrower's record. A 10-digit number (or one starting with 0) gets `+91`; set `SMS_DEFAULT_COUNTRY_CODE` to change that. Numbers that can't be read are skipped and listed in the job output.
-- Each text has a fixed id per due (`rent-<dueId>`, `loan-<interestRecordId>`). If the job runs twice in one day, the phone drops the repeat.
+- Each text has a fixed id per month due (`rent-<agreementId>-<month>-<due day>`, `interest-<borrowerId>-<due date>`, the same with `-after`, and `rent-<agreementId>-<month>-<due day>-before`, `interest-<borrowerId>-<due date>-before`). If the job runs twice in one day, the phone drops the repeat.
 
 ## Deploy (once)
 
-1. **Database:** migration `4_sms_reminders` adds one column, `User.smsReminders`, default false. Run it with `prisma migrate deploy` along with `3_money_i_owe`. Later migrations: `5_person_sms_reminders` (person tick box) and `6_category_sms` (category and Lending switches, default on). `prisma migrate deploy` applies whatever is pending.
+1. **Database:** migration `4_sms_reminders` adds one column, `User.smsReminders`, default false. Run it with `prisma migrate deploy` along with `3_money_i_owe`. Later migrations: `5_person_sms_reminders` (person tick box) and `6_category_sms` (category and Lending switches, default on). `9_production` adds the extra reminder days, default 0 (off). `prisma migrate deploy` applies whatever is pending.
 2. **Render backend environment** (values never go in git):
 
    | Variable | Value |

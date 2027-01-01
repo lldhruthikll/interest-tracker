@@ -4,13 +4,15 @@ const { HttpError, ValidationError, NotFound, parseId, fields } = require('../li
 const { requireOwned } = require('../lib/ownerDb');
 const { syncAgreement, agreementBalances } = require('../services/recurringSync');
 const { minPw } = require('./adminController');
+const { logEvent } = require('../services/history');
+const { literal } = require('./searchController');
 
 const PAYER = { name: 'text', phone: 'text', notes: 'opt', smsReminders: 'bool' };
 const LOGIN = { select: { username: true, active: true } };
 const withLogin = ({ user, ...p }) => ({ ...p, login: user || null });
 
 async function listPayers(req, res) {
-  const s = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+  const s = typeof req.query.search === 'string' ? literal(req.query.search.trim()) : '';
   const where = s ? { OR: [{ name: { contains: s, mode: 'insensitive' } }, { phone: { contains: s } }] } : {};
   const payers = await req.db.payer.findMany({ where, orderBy: { name: 'asc' }, include: { user: LOGIN,
     agreements: { where: { status: 'ACTIVE' }, select: { id: true, unit: { select: { id: true, name: true } } } } } });
@@ -52,6 +54,7 @@ async function createLogin(req, res) {
   // duplicate username or a concurrent login for this payer → P2002 → 409
   const user = await req.db.user.create({ ...LOGIN, data: { username, name: payer.name, role: 'PAYER', payerId: payer.id,
     password: await bcrypt.hash(req.body.password, 10), mustChangePassword: true } });
+  await logEvent(req.user.id, `Login created for ${payer.name}`);
   res.status(201).json(user);
 }
 
@@ -61,12 +64,15 @@ async function updateLogin(req, res) {
   if (!user) throw new NotFound('Payer has no login');
   const { password, active } = req.body;
   const data = {};
-  if (password !== undefined) { minPw(password); data.password = await bcrypt.hash(password, 10); data.mustChangePassword = true; }
+  if (password !== undefined) { minPw(password); data.password = await bcrypt.hash(password, 10); data.mustChangePassword = true; data.tokenVersion = { increment: 1 }; }
   if (active !== undefined) {
     if (typeof active !== 'boolean') throw new ValidationError('active must be true or false');
     data.active = active;
+    if (!active) data.tokenVersion = { increment: 1 }; // enabling it again must not bring old sign-ins back
   }
-  res.json(await req.db.user.update({ where: { id: user.id }, data, ...LOGIN }));
+  const updated = await req.db.user.update({ where: { id: user.id }, data, ...LOGIN });
+  await logEvent(req.user.id, `Login of ${payer.name}: ${password !== undefined ? 'password reset' : active ? 'enabled' : 'disabled'}`);
+  res.json(updated);
 }
 
 module.exports = { listPayers, createPayer, getPayer, updatePayer, createLogin, updateLogin };

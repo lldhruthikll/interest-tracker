@@ -97,7 +97,7 @@ test('lending: editing or deleting payments never leaves a gap before a part-pai
 test('lending: a closed loan takes no months ahead, and Mark paid refuses money that would land nowhere', async () => {
   today('2026-06-08');
   const { borrowerId, loanIds: [L] } = await borrowerWith([['2026-04-10', 1000]]);
-  await call('PUT', `/loans/${L}/status`, { status: 'CLOSED' }, 200);
+  await prisma.loan.update({ where: { id: L }, data: { status: 'CLOSED' } }); // closed before settlements existed
   const [may] = (await loanOf(borrowerId, L)).interestRecords;
 
   const r = await A('PUT', `/interest-records/${may.id}/clear`, { amount: 1500 }, 400);
@@ -106,8 +106,9 @@ test('lending: a closed loan takes no months ahead, and Mark paid refuses money 
   assert.equal(await prisma.payment.count(), 0);
 
   await call('PUT', `/interest-records/${may.id}/clear`, { amount: 1000 }, 200); // exactly the balance is fine
-  const p = await pay(borrowerId, 700, L); // general payment form keeps reporting what it could not place
-  assert.equal(p.remainingUnallocatedPayment, 700);
+  const over = await A('POST', '/payments', { borrowerId, amount: 700, loanId: L, paymentDate: '2026-06-08' }, 409); // so does the general payment form
+  assert.match(over.body.error, /no active loan/);
+  assert.equal(await prisma.payment.count(), 1);
   assert.deepEqual((await ledger(borrowerId))[L], [['2026-05-10', 1000, 'PAID']]);
   assert.equal((await loanOf(borrowerId, L)).upcomingDueDate, null);
 });
@@ -142,11 +143,11 @@ test('lending: receipt lists months cleared ahead; no reminder for a month paid 
   today('2026-06-10');
   sms = [];
   await job();
-  assert.equal(sms.filter((s) => s.id.startsWith('loan-')).length, 0);
+  assert.equal(sms.filter((s) => s.id.startsWith('interest-')).length, 0);
 
   today('2026-07-10');
   await job();
-  const texts = sms.filter((s) => s.id.startsWith('loan-')).map((s) => s.text);
+  const texts = sms.filter((s) => s.id.startsWith('interest-')).map((s) => s.text);
   assert.deepEqual(texts, ['Hi Meena, your Jul 2026 interest of Rs 500 is due today.']);
 });
 
@@ -176,7 +177,7 @@ test('lending: upcomingDueDate follows months paid ahead; none while something i
   assert.equal(await up(), '2026-06-30');
   await pay(borrowerId, 2000); // June, July ahead
   assert.equal(await up(), '2026-08-31');
-  await call('PUT', `/loans/${L}/status`, { status: 'CLOSED' }, 200);
+  await prisma.loan.update({ where: { id: L }, data: { status: 'CLOSED' } }); // closed before settlements existed
   assert.equal(await up(), null);
 });
 
@@ -186,7 +187,7 @@ test('lending: dashboard and calendar show a month paid ahead once, as paid; nev
   await pay(borrowerId, 2500); // May, June, July 500
   const d = await call('GET', '/dashboard', undefined, 200);
   assert.equal(d.summary.overdueCount, 0);
-  assert.equal(d.summary.totalPendingInterest, 500); // the part-paid month ahead counts as pending interest
+  assert.equal(d.summary.totalPendingInterest, 0); // the part-paid month ahead is not owed yet, as on the Overview
   assert.equal(d.upcoming.length, 0); // June 10 is within 7 days but fully paid
   const cal = await call('GET', '/calendar?from=2026-06-01&to=2026-07-31&ledger=lending', undefined, 200);
   assert.deepEqual(cal.map((i) => [i.date, i.status, i.paid]), [['2026-06-10', 'PAID', 1000], ['2026-07-10', 'PARTIALLY_PAID', 500]]);
@@ -199,7 +200,7 @@ test('lending: moving a loan\'s start date keeps every rupee already paid ahead'
   await call('PUT', `/loans/${L}`, { startDate: '2026-04-20' }, 200);
   const recs = (await ledger(borrowerId))[L];
   assert.equal(recs.reduce((s, r) => s + r[1], 0), 3000);
-  assert.ok(recs.some((r) => r[0] === '2026-05-20' && r[2] === 'PENDING')); // the new schedule's due month appears unpaid
+  assert.deepEqual(recs.map((r) => [r[0], r[2]]), [['2026-05-20', 'PAID'], ['2026-06-20', 'PAID'], ['2026-07-20', 'PAID']]); // same months, new due day
 });
 
 // ===================== rent

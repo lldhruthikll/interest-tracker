@@ -61,7 +61,7 @@ function LoginCard({ payer, reload }) {
         <form className="space-y-3" noValidate
           onSubmit={(e) => { e.preventDefault(); if (!f.username.trim()) return setError('Username is required.'); if (f.password.length < 8) return setError('Password must be at least 8 characters.'); run(() => api.createPayerLogin(payer.id, { username: f.username.trim(), password: f.password }), 'Login created. Share the username and starting password.'); }}>
           <p className="font-semibold text-muted">No login yet. A login gives read-only access to their own dues.</p>
-          <Field label="Username" value={f.username} onChange={(e) => setF({ ...f, username: e.target.value })} autoComplete="off" />
+          <Field label="Username" value={f.username} onChange={(e) => setF({ ...f, username: e.target.value })} autoComplete="off" autoCapitalize="none" autoCorrect="off" />
           <Field label="Starting password (min 8)" type="text" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} autoComplete="off" />
           <Button type="submit">Create login</Button>
         </form>
@@ -82,16 +82,16 @@ export default function PayerDetailPage() {
   if (!p) return <Loading />;
 
   const cols = [
-    { key: 'unit', header: 'Unit', render: (a) => <Link className="font-extrabold text-ink underline" to={`/agreements/${a.id}`}>{a.unit.name}</Link> },
-    { key: 'place', header: 'Place', render: (a) => [a.unit.place.category.name, a.unit.place.category.placeLabel && a.unit.place.name].filter(Boolean).join(' · ') },
-    { key: 'status', header: 'Status', render: (a) => <StatusPill status={a.status} /> },
+    { key: 'unit', m: 'title', header: 'Unit', render: (a) => <Link className="font-extrabold text-ink underline" to={`/agreements/${a.id}`}>{a.unit.name}</Link> },
+    { key: 'place', m: 'plain', header: 'Place', render: (a) => [a.unit.place.category.name, a.unit.place.category.placeLabel && a.unit.place.name].filter(Boolean).join(' · ') },
+    { key: 'status', m: 'amount', header: 'Status', render: (a) => <StatusPill status={a.status} /> },
     { key: 'since', header: 'Since', render: (a) => formatDate(String(a.startDate).slice(0, 10)) },
     { key: 'unpaid', header: 'Unpaid', align: 'right', render: (a) => formatINR(a.balances.unpaidPaise / 100) },
     { key: 'adv', header: 'Advance held', align: 'right', render: (a) => formatINR(a.balances.advanceHeldPaise / 100) },
   ];
   return (
     <div className="space-y-6">
-      <PageHeader title={p.name} sub={[p.phone, p.notes].filter(Boolean).join(' · ')}>
+      <PageHeader inline title={p.name} sub={[p.phone, p.notes].filter(Boolean).join(' · ')}>
         <Link className="btn" to="/payers">Back</Link>
       </PageHeader>
       <SmsToggle key={p.id} checked={p.smsReminders} label={`Send SMS reminders and receipts to ${p.name}`}

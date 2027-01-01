@@ -62,7 +62,7 @@ test('overview: received by payment date, deposits excluded, pending/overdue, ow
   assert.equal(o.trend[10].earlier, 0);
   assert.deepEqual(o.upcoming.map((i) => [i.ledgerKey, i.date, i.amount]).sort((x, y) => x[2] - y[2]),
     [['lending', '2026-11-05', 2000], [key, '2026-11-05', 3000], [key, '2026-11-05', 7000]]);
-  assert.deepEqual(Object.keys(o.upcoming[0]).sort(), ['amount', 'date', 'ledgerKey', 'ledgerName', 'link', 'title']);
+  assert.deepEqual(Object.keys(o.upcoming[0]).sort(), ['amount', 'date', 'ledgerKey', 'ledgerName', 'link', 'name', 'phone', 'title', 'unitName']);
   assert.deepEqual(o.overdueList.map((i) => [i.ledgerKey, i.date, i.amount, i.link]), [[key, '2026-10-05', 3000, `/agreements/${ids.g2}`]]);
 
   const oct = await A('GET', '/overview?month=2026-10&months=3');
@@ -204,7 +204,7 @@ test('category export: Dues, Payments, Advances sheets', async () => {
   assert.equal(r.status, 200);
   assert.match(r.type, /spreadsheetml/);
   const wb = XLSX.read(r.buf);
-  assert.deepEqual(wb.SheetNames, ['Dues', 'Payments', 'Advances']);
+  assert.deepEqual(wb.SheetNames, ['Dues', 'Payments', 'Advances', 'Expenses']);
   const sheet = (n) => XLSX.utils.sheet_to_json(wb.Sheets[n]);
   assert.equal(sheet('Dues').length, 2);
   assert.deepEqual(sheet('Payments').map((p) => [p.Tenant, p.Amount]), [['Ravi', 7000]]);
@@ -275,4 +275,18 @@ test('lending page: upcoming lists the next 7 days before the month is on the le
   await A('POST', '/payments', { borrowerId: ids.bor, amount: 2000, paymentDate: '2026-11-04' }, 201);
   d = await A('GET', '/dashboard');
   assert.deepEqual([d.upcoming, d.summary.upcomingCount], [[], 0]);
+});
+
+test('overview: the list behind each figure adds up to the figure', async () => {
+  await A('POST', `/categories/${ids.cat}/expenses`, { amount: 700, date: '2026-11-02', description: 'Paint' }, 201);
+  await A('POST', '/creditors', { name: 'Asif', amount: 5000, date: '2026-01-01' }, 201);
+  const o = await A('GET', '/overview');
+  const list = (card) => A('GET', `/overview/breakdown?card=${card}&month=2026-11`);
+  const sums = {};
+  for (const card of ['received', 'total', 'expenses', 'pending', 'overdue', 'back', 'kept', 'lent', 'owe']) sums[card] = (await list(card)).reduce((s, r) => s + r.amount, 0);
+  assert.deepEqual(sums, { received: o.totals.received, total: o.collectedTotal, expenses: 700, pending: o.totals.pending, overdue: o.totals.overdue,
+    back: o.owedBack.advances + o.owedBack.credit, kept: 0, lent: 10000, owe: 5000 });
+  assert.deepEqual(await list('overdue'), [{ name: 'Sita', note: 'Rent, B-1, since 5 Oct 2026', amount: 3000 }]);
+  assert.deepEqual(await B('GET', '/overview/breakdown?card=pending&month=2026-11'), []);
+  for (const card of ['owed', 'x', 'constructor']) await A('GET', `/overview/breakdown?card=${card}`, undefined, 400);
 });

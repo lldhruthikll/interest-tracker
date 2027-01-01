@@ -5,13 +5,15 @@ const { toPaise } = require('../lib/money');
 const { ValidationError } = require('../lib/errors');
 const { todayIST, istDate, addDays, addMonths, toDateOnly, toDbDate, periodOf, isValidDateStr } = require('../lib/dates');
 const { buildSchedule } = require('../services/schedule');
-const { getDueDatesForLoan, periodNameOf, syncAllActiveLoans } = require('../services/interestService');
-const { scheduleInput, syncOwner, agreementBalances } = require('../services/recurringSync');
+const { getDueDatesForLoan, periodNameOf, syncAllActiveLoans, interestDuePaise, REPAYMENTS } = require('../services/interestService');
+const { OPENING, scheduleInput, syncOwner, agreementBalances } = require('../services/recurringSync');
 const { debtSummary } = require('./debtController');
 const { expenseTotals } = require('./expenseController');
 
 const istPeriod = (ts) => istDate(ts).slice(0, 7);
 const rupees = (paise) => paise / 100;
+const { dueMessage } = require('../services/collect');
+const { normalizePhone, monthLabel, dayLabel } = require('./reminderController');
 const LENDING = { key: 'lending', name: 'Lending' };
 const catKey = (id) => `category:${id}`;
 
@@ -28,44 +30,50 @@ async function dueItems(tx, cats, from, to, { activeOnly = false } = {}) {
   const items = [];
   const range = { gte: toDbDate(from), lte: toDbDate(to) };
   const records = await tx.interestRecord.findMany({
-    where: { dueDate: range, ...(activeOnly && { loan: { status: 'ACTIVE' } }) },
-    include: { loan: { include: { borrower: true } } } });
+    where: { dueDate: range, status: { not: 'WAIVED' }, ...(activeOnly && { loan: { status: 'ACTIVE' } }) },
+    orderBy: { loanId: 'asc' }, include: { loan: { include: { borrower: true } } } });
   const seen = new Set(records.map((r) => `${r.loanId}|${toDateOnly(r.dueDate)}`));
   const lend = (date, loan, title, amountPaise, paidPaise, status) => items.push({ date, ledgerKey: LENDING.key,
     ledgerName: LENDING.name, title: `${loan.borrower.name} - ${title}`, amountPaise, paidPaise, status,
-    link: `/lending/borrowers/${loan.borrowerId}` });
-  for (const r of records) lend(toDateOnly(r.dueDate), r.loan, r.periodName, toPaise(r.amount), toPaise(r.paidAmount), r.status);
-  for (const loan of await tx.loan.findMany({ where: { status: 'ACTIVE' }, include: { borrower: true } })) {
+    link: `/lending/borrowers/${loan.borrowerId}`, person: loan.borrower, label: monthLabel(date.slice(0, 7)) });
+  for (const r of records) {
+    // a loan closed before closing settled it can have unpaid months left: nobody owes them, only what was paid counts
+    const open = r.loan.status === 'ACTIVE';
+    if (open || toPaise(r.paidAmount) > 0) lend(toDateOnly(r.dueDate), r.loan, r.periodName, toPaise(open ? r.amount : r.paidAmount), toPaise(r.paidAmount), open ? r.status : 'PAID');
+  }
+  for (const loan of await tx.loan.findMany({ where: { status: 'ACTIVE' }, orderBy: { id: 'asc' }, include: { borrower: true, ...REPAYMENTS } })) {
     for (const date of getDueDatesForLoan(toDateOnly(loan.startDate), to)) {
-      if (date >= from && !seen.has(`${loan.id}|${date}`)) lend(date, loan, periodNameOf(date), toPaise(loan.monthlyInterest), 0, 'SCHEDULED');
+      if (date >= from && !seen.has(`${loan.id}|${date}`)) lend(date, loan, periodNameOf(date), interestDuePaise(loan, date), 0, 'SCHEDULED');
     }
   }
 
   const inCats = { unit: { place: { categoryId: { in: cats.map((c) => c.id) } } } };
   const name = new Map(cats.map((c) => [c.id, c.name]));
-  const rec = (date, a, amountPaise, paidPaise, status) => {
+  const rec = (date, a, period, amountPaise, paidPaise, status) => {
     const id = a.unit.place.categoryId;
     items.push({ date, ledgerKey: catKey(id), ledgerName: name.get(id), title: `${a.unit.name} - ${a.payer.name}`,
-      amountPaise, paidPaise, status, link: `/agreements/${a.id}` });
+      amountPaise, paidPaise, status, link: `/agreements/${a.id}`, person: a.payer, unitName: a.unit.name,
+      label: period === OPENING ? 'Previous balance' : monthLabel(period) });
   };
   const ag = { include: { unit: { include: { place: true } }, payer: true } };
   for (const d of await tx.recurringDue.findMany({ where: { dueDate: range, agreement: inCats }, include: { agreement: ag } })) {
-    rec(toDateOnly(d.dueDate), d.agreement, toPaise(d.amount), toPaise(d.paidAmount), d.status);
+    rec(toDateOnly(d.dueDate), d.agreement, d.period, toPaise(d.amount), toPaise(d.paidAmount), d.status);
   }
   const active = await tx.agreement.findMany({ where: { status: 'ACTIVE', ...inCats },
     include: { ...ag.include, rateChanges: true, dues: { select: { period: true } } } });
   for (const a of active) {
     const have = new Set(a.dues.map((d) => d.period));
     for (const s of buildSchedule(scheduleInput(a), to)) {
-      if (s.dueDate >= from && !have.has(s.period)) rec(s.dueDate, a, s.amountPaise, 0, 'SCHEDULED');
+      if (s.dueDate >= from && !have.has(s.period)) rec(s.dueDate, a, s.period, s.amountPaise, 0, 'SCHEDULED');
     }
   }
-  return items.sort((x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : 0));
+  // same day: by name, so the lists don't reshuffle after an edit
+  return items.sort((x, y) => x.date.localeCompare(y.date) || x.title.localeCompare(y.title) || x.link.localeCompare(y.link));
 }
 
 const unpaid = (i) => i.amountPaise - i.paidPaise;
 const listItem = (i, amountPaise) => ({ ledgerKey: i.ledgerKey, ledgerName: i.ledgerName, title: i.title,
-  date: i.date, amount: rupees(amountPaise), link: i.link });
+  date: i.date, amount: rupees(amountPaise), link: i.link, name: i.person.name, phone: i.person.phone, unitName: i.unitName });
 
 // Still-unpaid dues for the Upcoming list. credit: { agreement link: paise } goes to that tenant's next due first;
 // a borrower's loans due the same day become one line, as one payment covers them all.
@@ -145,6 +153,14 @@ async function getOverview(req, res) {
     return { collectedPaise, expenses, rows, advances, credit, received, earlier, ledgers, soon, owed, lentOutPaise: toPaise(lent._sum.principal ?? 0), debts };
   }, { timeout: 30000 });
 
+  // one message per person or unit, naming every month they owe
+  const messageFor = (link) => {
+    const own = out.owed.filter((i) => i.link === link);
+    const byLabel = new Map();
+    for (const i of own) byLabel.set(i.label, (byLabel.get(i.label) ?? 0) + unpaid(i));
+    return dueMessage({ owner: req.user, name: own[0].person.name, phone: own[0].person.phone, unitName: own[0].unitName, normalizePhone, dayLabel,
+      items: [...byLabel].map(([label, paise]) => ({ label, paise })) });
+  };
   const sum = (f) => out.rows.reduce((s, l) => s + f(l), 0);
   const { totals: d, creditors } = out.debts;
   res.json({
@@ -159,8 +175,8 @@ async function getOverview(req, res) {
       people: creditors.filter((c) => c.left > 0).map((c) => ({ id: c.id, name: c.name, left: c.left })) },
     trend: periods.map((period) => ({ period, earlier: rupees(out.earlier[period]),
       byLedger: Object.fromEntries(out.ledgers.map((l) => [l.key, rupees(out.received[l.key][period])])) })),
-    upcoming: out.soon,
-    overdueList: out.owed.filter((i) => i.date < today && unpaid(i) > 0).map((i) => listItem(i, unpaid(i))),
+    upcoming: out.soon.map((i) => (i.date === today ? { ...i, whatsapp: messageFor(i.link) } : i)),
+    overdueList: out.owed.filter((i) => i.date < today && unpaid(i) > 0).map((i) => ({ ...listItem(i, unpaid(i)), whatsapp: messageFor(i.link) })),
   });
 }
 
@@ -182,4 +198,70 @@ async function getCalendar(req, res) {
     paid: rupees(i.paidPaise), status: i.status, link: i.link })));
 }
 
-module.exports = { monthParam, getOverview, getCalendar };
+// The rows behind one Overview figure, by the same rules as getOverview, so they always add up to it.
+async function getBreakdown(req, res) {
+  const month = monthParam(req.query.month);
+  const { card } = req.query;
+  const today = todayIST(); const from = `${month}-01`; const to = `${addMonths(month, 1)}-01`;
+  const live = { unit: { place: { category: { archived: false } } } };
+  const agr = { include: { payer: true, unit: { include: { place: { include: { category: true } } } } } };
+  const where = (a) => `${a.unit.place.category.name}, ${a.unit.name}`;
+  const day = (d) => dayLabel(toDateOnly(d));
+  const VIEWS = {
+    async received(tx) {
+      const rows = new Map();
+      const add = (key, name, note, amount) => { const r = rows.get(key) || { name, note, paise: 0 }; r.paise += toPaise(amount); rows.set(key, r); };
+      for (const a of await tx.paymentAllocation.findMany({ where: { payment: { paymentDate: { gte: new Date(`${from}T00:00:00+05:30`), lt: new Date(`${to}T00:00:00+05:30`) } } },
+        include: { payment: { include: { borrower: true } } }, orderBy: { id: 'desc' } })) add(`l${a.paymentId}`, a.payment.borrower.name, `Lending, ${dayLabel(istDate(a.payment.paymentDate))}`, a.amount);
+      for (const a of await tx.recurringAllocation.findMany({ where: { payment: { paymentDate: { gte: toDbDate(from), lt: toDbDate(to) } }, due: { agreement: live } },
+        include: { payment: true, due: { include: { agreement: agr } } }, orderBy: { id: 'desc' } })) add(`r${a.paymentId}`, a.due.agreement.payer.name, `${where(a.due.agreement)}, ${day(a.payment.paymentDate)}`, a.amount);
+      return [...rows.values()];
+    },
+    async total(tx, cats) {
+      const out = [{ name: 'Lending', note: 'Interest', paise: toPaise((await tx.paymentAllocation.aggregate({ _sum: { amount: true } }))._sum.amount ?? 0) }];
+      for (const c of cats) out.push({ name: c.name, note: 'Since you started', paise: toPaise((await tx.recurringAllocation.aggregate({ _sum: { amount: true }, where: { due: { agreement: { unit: { place: { categoryId: c.id } } } } } }))._sum.amount ?? 0) });
+      return out;
+    },
+    async expenses(tx) {
+      return (await tx.expense.findMany({ where: { OR: [{ categoryId: null }, { category: { archived: false } }] }, include: { category: true }, orderBy: [{ date: 'desc' }, { id: 'desc' }] }))
+        .map((e) => ({ name: e.description, note: `${e.category?.name ?? 'Lending'}, ${day(e.date)}`, paise: toPaise(e.amount) }));
+    },
+    async owed(tx, cats, keep) {
+      const rows = new Map();
+      for (const i of await dueItems(tx, cats, '1970-01-01', today, { activeOnly: true })) {
+        if (unpaid(i) <= 0 || !keep(i)) continue;
+        const r = rows.get(i.link) || { name: i.person.name, where: i.ledgerName + (i.unitName ? `, ${i.unitName}` : ''), since: i.date, paise: 0 };
+        r.paise += unpaid(i); rows.set(i.link, r);
+      }
+      return [...rows.values()].map((r) => ({ ...r, note: `${r.where}, ${r.since === today ? 'due today' : `since ${dayLabel(r.since)}`}` }));
+    },
+    pending: (tx, cats) => VIEWS.owed(tx, cats, () => true),
+    overdue: (tx, cats) => VIEWS.owed(tx, cats, (i) => i.date < today),
+    async back(tx) {
+      const out = [];
+      for (const a of await tx.agreement.findMany({ where: live, ...agr, orderBy: { id: 'asc' } })) {
+        const b = await agreementBalances(tx, a.id);
+        if (b.advanceHeldPaise) out.push({ name: a.payer.name, note: `${where(a)}, advance`, paise: b.advanceHeldPaise });
+        if (b.creditPaise) out.push({ name: a.payer.name, note: `${where(a)}, credit`, paise: b.creditPaise });
+      }
+      return out;
+    },
+    async kept(tx) {
+      return (await tx.advanceEntry.findMany({ where: { type: 'RETAINED', date: { gte: toDbDate(from), lt: toDbDate(to) }, agreement: live }, include: { agreement: agr } }))
+        .map((e) => ({ name: e.agreement.payer.name, note: `${where(e.agreement)}, ${day(e.date)}`, paise: toPaise(e.amount) }));
+    },
+    async lent(tx) {
+      return (await tx.loan.findMany({ where: { status: 'ACTIVE' }, include: { borrower: true }, orderBy: { id: 'asc' } }))
+        .map((l) => ({ name: l.borrower.name, note: `Since ${day(l.startDate)}`, paise: toPaise(l.principal) }));
+    },
+    owe: async (tx) => (await debtSummary(tx, month)).creditors.filter((c) => c.left > 0).map((c) => ({ name: c.name, note: 'Left to repay', paise: toPaise(c.left) })),
+  };
+  if (card === 'owed' || !Object.hasOwn(VIEWS, String(card))) throw new ValidationError('Unknown figure');
+  const rows = await req.db.$transaction(async (tx) => {
+    await syncAllActiveLoans(tx); await syncOwner(tx);
+    return VIEWS[card](tx, await tx.category.findMany({ where: { archived: false }, orderBy: { id: 'asc' } }));
+  }, { timeout: 30000 });
+  res.json(rows.map(({ name, note, paise }) => ({ name, note, amount: rupees(paise) })));
+}
+
+module.exports = { monthParam, getOverview, getCalendar, getBreakdown, dueItems };

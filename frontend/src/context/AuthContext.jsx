@@ -20,7 +20,7 @@ export const AuthProvider = ({ children }) => {
           localStorage.setItem('user', JSON.stringify(userData));
         })
         .catch(() => {
-          logout();
+          if (!localStorage.getItem('token')) signedOut(); // signed out by the server; a lost connection keeps the sign-in
         })
         .finally(() => setLoading(false));
     } else {
@@ -36,11 +36,13 @@ export const AuthProvider = ({ children }) => {
     return data.user;
   };
 
-  const logout = useCallback(() => {
+  const signedOut = useCallback(() => {
     localStorage.removeItem('token');
     localStorage.removeItem('user');
     setUser(null);
   }, []);
+  // a fresh start, so the next person doesn't land on this one's page
+  const logout = useCallback(() => { signedOut(); window.location.assign('/'); }, [signedOut]);
 
   const refresh = useCallback(async () => {
     const u = await api.getProfile();

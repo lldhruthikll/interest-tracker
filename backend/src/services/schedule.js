@@ -22,12 +22,14 @@ function buildSchedule(a, untilDate) {
     const dim = daysInMonth(p);
     const from = p === first ? dayOf(a.startDate) : 1;
     const to = p === last ? dayOf(a.endDate) : dim;
-    let amountPaise = rate.amountPaise;
-    if (from !== 1 || to !== dim) {
-      const rule = p === first ? a.firstMonthRule : a.lastMonthRule;
-      if (rule === 'FREE') continue;
-      if (rule === 'PRORATED') amountPaise = Math.round((rate.amountPaise * (to - from + 1)) / dim);
-    }
+    // A part first month follows firstMonthRule, a part last month lastMonthRule. Moving in and out within one month:
+    // free if either is free, else the last-month rule decides (Full = what the month cost without leaving).
+    const days = (n) => Math.round((rate.amountPaise * n) / dim);
+    const [late, early] = [from !== 1, to !== dim];
+    if ((late && a.firstMonthRule === 'FREE') || (early && a.lastMonthRule === 'FREE')) continue;
+    let { amountPaise } = rate;
+    if (early && a.lastMonthRule === 'PRORATED') amountPaise = days(to - from + 1);
+    else if (late && a.firstMonthRule === 'PRORATED') amountPaise = days(dim - from + 1);
     out.push({ period: p, dueDate, amountPaise });
   }
   return out;

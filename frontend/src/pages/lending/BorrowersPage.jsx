@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { UserPlus, IndianRupee } from 'lucide-react';
 import { api } from '../../api/client';
@@ -24,15 +24,18 @@ export default function BorrowersPage() {
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const [selectedBorrowerId, setSelectedBorrowerId] = useState(null);
 
+  const latest = useRef(0); // a slow answer to an earlier search must not replace a newer one
   const fetchBorrowers = async () => {
+    const n = ++latest.current;
     try {
       setLoading(true);
       setError('');
-      setBorrowers(await api.getBorrowers(search));
+      const list = await api.getBorrowers(search);
+      if (n === latest.current) setBorrowers(list);
     } catch (err) {
-      setError(err.message || 'Failed to fetch borrowers');
+      if (n === latest.current) setError(err.message || 'Failed to fetch borrowers');
     } finally {
-      setLoading(false);
+      if (n === latest.current) setLoading(false);
     }
   };
 
@@ -40,24 +43,24 @@ export default function BorrowersPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Borrowers" sub="Manage clients, loans, and collection status">
+      <PageHeader inline title="Borrowers" sub="Manage clients, loans, and collection status">
         <Button onClick={() => setIsBorrowerModalOpen(true)}><UserPlus size={16} /> Add New Borrower</Button>
       </PageHeader>
 
-      <input type="search" aria-label="Search borrowers" className="field max-w-md" placeholder="Search by borrower name or phone number" value={search} onChange={(e) => setSearch(e.target.value)} />
+      <input type="search" aria-label="Search borrowers" className="field max-w-md" placeholder="Search name or phone number" value={search} onChange={(e) => setSearch(e.target.value)} />
 
       {error ? <ErrorNote>{error}</ErrorNote> : loading ? <Loading>Loading borrowers…</Loading> : borrowers.length === 0 ? (
         <EmptyState title="No borrowers found">
           {search ? 'Try adjusting your search term.' : 'Get started by creating your first borrower.'}
         </EmptyState>
       ) : (
-        <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2 xl:grid-cols-3">
           {borrowers.map((b) => (
             <Card key={b.id} className="flex flex-col justify-between">
               <div>
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <h2 className="text-lg font-black"><Link to={`/lending/borrowers/${b.id}`} className="hover:underline">{b.name}</Link></h2>
+                    <h2 className="text-lg font-black [overflow-wrap:anywhere]"><Link to={`/lending/borrowers/${b.id}`} className="hover:underline">{b.name}</Link></h2>
                     <p className="text-sm font-semibold text-muted">{b.phone}</p>
                     {b.address && <p className="truncate text-sm font-semibold text-muted">{b.address}</p>}
                   </div>

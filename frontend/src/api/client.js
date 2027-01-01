@@ -16,7 +16,29 @@ function showSms(res) {
   return res;
 }
 
-export async function apiFetch(endpoint, options = {}) {
+// Password change and "Sign out other devices" end every session, this one too; the answer carries its replacement.
+const keepToken = (res) => { localStorage.setItem('token', res.token); return res; };
+
+// A save tapped twice is sent once. A save that got no answer keeps its key for two minutes, or until something else is
+// saved, so trying it again can't record it twice (backend middleware/once.js).
+const sending = new Map();
+const unanswered = new Map(); // save -> { key, until }
+// The last save got no answer: sending exactly the same again is safe. False once the person has seen what was really saved.
+export const canResend = () => [...unanswered.values()].some((u) => u.until > Date.now());
+export const forgetLost = () => unanswered.clear();
+export function apiFetch(endpoint, options = {}) {
+  if (!options.method || options.method === 'GET' || endpoint.endsWith('/preview')) return request(endpoint, options);
+  const id = `${options.method} ${endpoint} ${options.body ?? ''}`;
+  if (!sending.has(id)) {
+    const old = unanswered.get(id);
+    const key = old?.until > Date.now() ? old.key : `${Date.now()}-${Math.random()}`;
+    sending.set(id, request(endpoint, { ...options, headers: { ...options.headers, 'X-Once': key } }, {
+      saved: () => unanswered.clear(), lost: () => unanswered.set(id, { key, until: Date.now() + 120000 }) }).finally(() => sending.delete(id)));
+  }
+  return sending.get(id);
+}
+
+async function request(endpoint, options, { saved, lost } = {}) {
   const token = localStorage.getItem('token');
 
   const headers = {
@@ -30,17 +52,24 @@ export async function apiFetch(endpoint, options = {}) {
     headers,
   };
 
-  const response = await fetch(`${API_BASE_URL}${endpoint}`, config);
+  const noAnswer = () => {
+    lost?.();
+    const save = options.method && options.method !== 'GET';
+    return Object.assign(new Error(`No answer from the server. Check your connection and try again.${save ? ' It may have been saved, so look first.' : ''}`), { lost: save });
+  };
+  const response = await fetch(`${API_BASE_URL}${endpoint}`, config).catch(() => { throw noAnswer(); });
 
   if (response.status === 401 && endpoint !== '/auth/login' && endpoint !== '/auth/change-password') {
     localStorage.removeItem('token');
     localStorage.removeItem('user');
-    window.location.href = '/login';
+    // someone opening a pay link with an old login on their phone must still see the pay page
+    if (!window.location.pathname.startsWith('/pay/')) window.location.href = '/login';
     throw new Error('Unauthorized');
   }
 
   if (!response.ok) {
-    const errorData = await response.json().catch(() => ({}));
+    const errorData = await response.json().catch(() => (response.status >= 502 ? null : {}));
+    if (!errorData) throw noAnswer(); // 502 to 504 from something in between: the server may still have saved it
     if (response.status === 403 && errorData.error === 'PASSWORD_CHANGE_REQUIRED') {
       if (window.location.pathname !== '/change-password') window.location.assign('/change-password');
       throw new Error('Password change required');
@@ -54,7 +83,9 @@ export async function apiFetch(endpoint, options = {}) {
     return response.blob();
   }
 
-  return response.json();
+  const body = await response.json().catch(() => { throw noAnswer(); }); // cut off on the way
+  saved?.();
+  return body;
 }
 
 async function download(path, filename) {
@@ -78,7 +109,14 @@ export const api = {
   deleteUnit: (id) => apiFetch(`/units/${id}`, { method: 'DELETE' }),
   updatePreferences: (d) => apiFetch('/me/preferences', { method: 'PUT', body: JSON.stringify(d) }),
   changePassword: (data) =>
-    apiFetch('/auth/change-password', { method: 'POST', body: JSON.stringify(data) }),
+    apiFetch('/auth/change-password', { method: 'POST', body: JSON.stringify(data) }).then(keepToken),
+  signOutOthers: () => apiFetch('/auth/sign-out-others', { method: 'POST' }).then(keepToken),
+  getHistory: (before) => apiFetch(`/history${before ? `?before=${before}` : ''}`),
+  restoreDeleted: (id) => apiFetch(`/history/${id}/restore`, { method: 'POST' }),
+  getAnalytics: (q) => apiFetch(`/reports/analytics?${q}`),
+  exportAnalytics: (q) => download(`/reports/analytics/export?${q}`, `Analytics_${todayIST()}.xlsx`),
+  getProfit: (year) => apiFetch(`/reports/profit?year=${year}`),
+  getPayLink: (code) => apiFetch(`/pay/${encodeURIComponent(code)}`),
   getCreditors: () => apiFetch('/creditors'),
   getCreditor: (id) => apiFetch(`/creditors/${id}`),
   createCreditor: (d) => apiFetch('/creditors', { method: 'POST', body: JSON.stringify(d) }),
@@ -100,6 +138,7 @@ export const api = {
   updateExpense: (id, d) => apiFetch(`/expenses/${id}`, { method: 'PUT', body: JSON.stringify(d) }),
   deleteExpense: (id) => apiFetch(`/expenses/${id}`, { method: 'DELETE' }),
   getOverview: (month, months = 12) => apiFetch(`/overview?months=${months}${month ? `&month=${month}` : ''}`),
+  getBreakdown: (card, month) => apiFetch(`/overview/breakdown?card=${card}&month=${month}`),
   getCalendar: (from, to, ledger = '') =>
     apiFetch(`/calendar?from=${from}&to=${to}${ledger ? `&ledger=${encodeURIComponent(ledger)}` : ''}`),
   getCategoryDashboard: (id, placeId, month) => {
@@ -151,9 +190,12 @@ export const api = {
     apiFetch('/loans', { method: 'POST', body: JSON.stringify(data) }),
   updateLoan: (id, data) =>
     apiFetch(`/loans/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
-  updateLoanStatus: (id, status) =>
-    apiFetch(`/loans/${id}/status`, { method: 'PUT', body: JSON.stringify({ status }) }),
-  deleteLoan: (id) => apiFetch(`/loans/${id}`, { method: 'DELETE' }),
+  reopenLoan: (id) => apiFetch(`/loans/${id}/status`, { method: 'PUT', body: JSON.stringify({ status: 'ACTIVE' }) }),
+  previewRepayment: (id, d) => apiFetch(`/loans/${id}/repayments/preview`, { method: 'POST', body: JSON.stringify(d) }),
+  addRepayment: (id, d) => apiFetch(`/loans/${id}/repayments`, { method: 'POST', body: JSON.stringify(d) }),
+  undoRepayment: (id, repaymentId) => apiFetch(`/loans/${id}/repayments/last?id=${repaymentId}`, { method: 'DELETE' }),
+  previewSettle: (id, d) => apiFetch(`/loans/${id}/settle/preview`, { method: 'POST', body: JSON.stringify(d) }),
+  settleLoan: (id, d) => apiFetch(`/loans/${id}/settle`, { method: 'POST', body: JSON.stringify(d) }).then(showSms),
 
   clearInterestRecord: (id, amount) =>
     apiFetch(`/interest-records/${id}/clear`, { method: 'PUT', ...(amount != null && { body: JSON.stringify({ amount }) }) }).then(showSms),

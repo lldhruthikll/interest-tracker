@@ -1,12 +1,15 @@
 // Agreements: move-in, billing/rate changes, extra advance, move-out settlement (spec §7).
 // Writes: one transaction of requireOwned → row lock → re-read → change → syncAgreement.
 const { HttpError, ValidationError, parseId, fields } = require('../lib/errors');
-const { parseAmountPaise, fromPaise } = require('../lib/money');
+const { parseAmountPaise, toPaise, fromPaise } = require('../lib/money');
 const { todayIST, toDateOnly, toDbDate, isValidDateStr, periodOf, addMonths, clampDay } = require('../lib/dates');
 const { requireOwned } = require('../lib/ownerDb');
 const { buildSchedule } = require('../services/schedule');
-const { OPENING, scheduleInput, lockAgreement, syncAgreement, reallocate, agreementBalances } = require('../services/recurringSync');
+const { lockCategory, OPENING, scheduleInput, lockAgreement, syncAgreement, reallocate, agreementBalances } = require('../services/recurringSync');
 const { suggestedCreditorId } = require('./debtController');
+const { dueMessage } = require('../services/collect');
+const { tenancy } = require('../services/history');
+const { normalizePhone, monthLabel, dayLabel } = require('./reminderController');
 
 const TIMINGS = ['IN_ADVANCE', 'IN_ARREARS'];
 const RULES = ['PRORATED', 'FULL', 'FREE'];
@@ -93,8 +96,12 @@ async function createAgreement(req, res) {
   const previous = b.previousBalance != null && b.previousBalance !== '' && Number(b.previousBalance) !== 0 ? money(b.previousBalance) : null;
 
   const out = await req.db.$transaction(async (tx) => {
+    await requireOwned(tx, 'unit', unitId);
+    await lockCategory(tx, { unit: unitId });
     const unit = await requireOwned(tx, 'unit', unitId);
     if (unit.archived) throw new ValidationError('Unit is archived');
+    const { place } = await tx.unit.findUnique({ where: { id: unitId }, select: { place: { select: { archived: true, category: { select: { archived: true } } } } } });
+    if (place.archived || place.category.archived) throw new ValidationError('This place is archived. Bring it back before moving anyone in.');
     const payer = payerId !== null ? await requireOwned(tx, 'payer', payerId) : await tx.payer.create({ data: newPayer });
     // second ACTIVE agreement on the unit → partial unique index → P2002 → 409
     const a = await tx.agreement.create({ data: { unitId, payerId: payer.id, startDate: toDbDate(startDate), ...settings, notes } });
@@ -119,6 +126,8 @@ async function setPreviousBalance(req, res) {
     if (remove) { if (existing) await tx.recurringDue.delete({ where: { id: existing.id } }); }
     else if (existing) await tx.recurringDue.update({ where: { id: existing.id }, data: { amount } });
     else await tx.recurringDue.create({ data: { agreementId: id, period: OPENING, dueDate: a.startDate, amount } });
+    const was = existing ? Number(existing.amount) : 0; const now = remove ? 0 : Number(amount);
+    if (was !== now) await tx.changeLog.create({ data: { action: 'UPDATED', entity: 'Agreement', entityId: id, title: `Previous balance of ${await tenancy(tx, id)}`, changes: { amount: [was, now] } } });
     await syncAgreement(tx, id);
     return detail(tx, id);
   }));
@@ -129,7 +138,9 @@ async function getAgreement(req, res) {
   res.json(await req.db.$transaction(async (tx) => {
     const a = await requireOwned(tx, 'agreement', id);
     if (a.status === 'ACTIVE') await syncAgreement(tx, id);
-    return detail(tx, id);
+    const d = await detail(tx, id);
+    return { ...d, whatsapp: dueMessage({ owner: req.user, name: d.payer.name, phone: d.payer.phone, unitName: d.unit.name, normalizePhone, dayLabel,
+      items: d.dues.map((x) => ({ label: x.period === OPENING ? 'Previous balance' : monthLabel(x.period), paise: toPaise(x.amount) - toPaise(x.paidAmount) })) }) };
   }, { timeout: 30000 }));
 }
 
@@ -141,6 +152,7 @@ async function updateBilling(req, res) {
     // never touch collected money: drop dues with nothing paid; sync regenerates them on the new settings
     await tx.recurringDue.deleteMany({ where: { agreementId: id, paidAmount: 0, period: { not: OPENING } } });
     await syncAgreement(tx, id);
+    await syncAgreement(tx, id, { repriceFrom: OPENING }); // a month added in front took money from a later one: that is unpaid now too
     return detail(tx, id);
   }));
 }
@@ -157,7 +169,7 @@ async function addRate(req, res) {
     const amount = money(req.body.amount);
     await tx.rateChange.upsert({ where: { agreementId_effectiveFrom: { agreementId: id, effectiveFrom } },
       create: { agreementId: id, effectiveFrom, amount }, update: { amount } });
-    await syncAgreement(tx, id); // unpaid dues from effectiveFrom follow the new rate; paid ones keep theirs
+    await syncAgreement(tx, id, { repriceFrom: effectiveFrom }); // unpaid dues from effectiveFrom follow the new rate; paid ones keep theirs
     return detail(tx, id);
   }));
 }
@@ -180,9 +192,11 @@ async function endAgreement(tx, req) {
   const a = await lockActive(tx, id);
   const endDate = date(req.body.endDate, 'endDate');
   if (endDate < toDateOnly(a.startDate)) throw new ValidationError('endDate is before the agreement start');
-  if (endDate > todayIST()) throw new ValidationError('endDate cannot be in the future');
-  const lastMonthRule = oneOf(RULES)(req.body.lastMonthRule ?? a.lastMonthRule, 'lastMonthRule');
-  await tx.agreement.update({ where: { id }, data: { endDate: toDbDate(endDate), lastMonthRule, status: 'ENDED' } });
+  // not moved in yet: they can only be cancelled, on the start date, with no rent
+  const cancel = toDateOnly(a.startDate) > todayIST() && endDate === toDateOnly(a.startDate);
+  if (endDate > todayIST() && !cancel) throw new ValidationError('endDate cannot be in the future');
+  const lastMonthRule = cancel ? 'FREE' : oneOf(RULES)(req.body.lastMonthRule ?? a.lastMonthRule, 'lastMonthRule');
+  await tx.agreement.update({ where: { id }, data: { endDate: toDbDate(endDate), lastMonthRule, ...(cancel && { firstMonthRule: 'FREE' }), status: 'ENDED' } });
   await syncAgreement(tx, id, { materializeAll: true });
   return { id, endDate };
 }
@@ -214,7 +228,7 @@ async function moveOut(req, res) {
     if (retained !== null && typeof retained !== 'object') throw new ValidationError('retained must be {amount, notes} or null');
     const retainedPaise = retained ? parseAmountPaise(retained.amount) : 0;
 
-    const day = toDbDate(endDate);
+    const day = toDbDate(endDate > todayIST() ? todayIST() : endDate);
     const entry = (type, paise, extra) =>
       tx.advanceEntry.create({ data: { agreementId: id, type, amount: fromPaise(paise), date: day, ...extra } });
     let b = await agreementBalances(tx, id);

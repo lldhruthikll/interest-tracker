@@ -7,7 +7,9 @@ const RULE = [{ value: 'PRORATED', label: 'Prorated by days' }, { value: 'FULL',
 const paise = (v) => Math.round(Number(v) * 100);
 
 export default function MoveOutModal({ open, agreement, onClose, onDone }) {
-  const [endDate, setEndDate] = useState(todayIST());
+  const start = String(agreement.startDate).slice(0, 10);
+  const cancel = start > todayIST(); // not moved in yet
+  const [endDate, setEndDate] = useState(cancel ? start : todayIST());
   const [rule, setRule] = useState(agreement.lastMonthRule);
   const [pv, setPv] = useState(null);
   const [apply, setApply] = useState(true);
@@ -50,13 +52,13 @@ export default function MoveOutModal({ open, agreement, onClose, onDone }) {
   };
 
   return (
-    <Modal open={open} title="Move out" onClose={onClose}>
+    <Modal open={open} title={cancel ? 'Cancel move-in' : 'Move out'} onClose={onClose}>
       <div className="space-y-4">
         <ErrorNote>{error}</ErrorNote>
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Move-out date" type="date" required max={todayIST()} min={String(agreement.startDate).slice(0, 10)} value={endDate} onChange={(e) => setEndDate(e.target.value)} />
+        {cancel ? <p className="font-semibold text-muted">They have not moved in yet ({formatDate(start)}). No rent is charged and the place becomes free.</p> : <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Move-out date" type="date" required max={todayIST()} min={start} value={endDate} onChange={(e) => setEndDate(e.target.value)} />
           <Select label="Last month" value={rule} onChange={(e) => setRule(e.target.value)} options={RULE} />
-        </div>
+        </div>}
         {!pv && !error && <p className="font-bold text-muted">Calculating…</p>}
         {pv && (
           <>
@@ -89,13 +91,13 @@ export default function MoveOutModal({ open, agreement, onClose, onDone }) {
               {retP > 0 && <div className="flex justify-between"><span>Retained</span><span>{formatINR(retP / 100)}</span></div>}
               <div className="flex justify-between"><span>Advance refund</span><span>{bad ? 'Invalid' : formatINR(refund.advance / 100)}</span></div>
               <div className="flex justify-between"><span>Credit refund</span><span>{formatINR(refund.credit / 100)}</span></div>
-              <div className="flex justify-between border-t border-line pt-1 text-base font-black"><span>Total refund</span><span>{bad ? 'Invalid' : formatINR((refund.advance + refund.credit) / 100)}</span></div>
+              <div className="flex justify-between border-t border-line pt-1 text-[16px] font-black"><span>Total refund</span><span>{bad ? 'Invalid' : formatINR((refund.advance + refund.credit) / 100)}</span></div>
             </div>
           </>
         )}
         <div className="flex justify-end gap-3">
-          <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button disabled={!pv || bad || needReason || busy} onClick={confirm}>{busy ? 'Saving…' : 'Confirm move out'}</Button>
+          <Button variant="secondary" onClick={onClose}>{cancel ? 'Back' : 'Cancel'}</Button>
+          <Button disabled={!pv || bad || needReason || busy} onClick={confirm}>{busy ? 'Saving…' : cancel ? 'Confirm cancel' : 'Confirm move out'}</Button>
         </div>
       </div>
     </Modal>

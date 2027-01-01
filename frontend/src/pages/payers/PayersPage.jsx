@@ -29,19 +29,19 @@ export default function PayersPage() {
   };
 
   const cols = [
-    { key: 'name', header: 'Name', render: (p) => <Link className="font-extrabold text-ink underline" to={`/payers/${p.id}`}>{p.name}</Link> },
-    { key: 'phone', header: 'Phone' },
-    { key: 'units', header: 'Active units', render: (p) => p.agreements.map((a) => a.unit.name).join(', ') || 'None' },
+    { key: 'name', m: 'title', header: 'Name', render: (p) => <Link className="font-extrabold text-ink underline" to={`/payers/${p.id}`}>{p.name}</Link> },
+    { key: 'phone', m: 'plain', header: 'Phone' },
+    { key: 'units', m: 'amount', header: 'Active units', render: (p) => p.agreements.map((a) => a.unit.name).join(', ') || 'None' },
     { key: 'login', header: 'Login', render: (p) => (p.login ? (p.login.active ? 'Enabled' : 'Disabled') : 'None') },
   ];
   return (
     <div className="space-y-6">
-      <PageHeader title="Payers" sub="Tenants and regulars across all categories">
+      <PageHeader inline title="Payers" sub="Tenants and regulars across all categories">
         <Button onClick={() => { setError(''); setOpen(true); }}>+ Add payer</Button>
       </PageHeader>
       <Field label="Search by name or phone" value={search} onChange={(e) => setSearch(e.target.value)} />
       {!open && <ErrorNote>{error}</ErrorNote>}
-      {rows ? <Table columns={cols} rows={rows} empty="No payers found." /> : <Loading />}
+      {rows ? <Table columns={cols} rows={rows} empty="No payers found." /> : !error && <Loading />}
       <Modal open={open} title="Add payer" onClose={() => setOpen(false)}>
         <form onSubmit={create} className="space-y-4" noValidate>
           <Field label="Name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} required />

@@ -1,4 +1,5 @@
 // Copied from android_in_app/clients/node/smsPush.js (SMS Push Gateway client). Keep the two in sync.
+// Added here only: LIMIT, so a payment's answer never waits on a gateway that does not respond.
 // SMS Push Gateway client: send an SMS through your phone via Firebase Cloud Messaging.
 // Zero dependencies, Node 18+ (global fetch). Copy this one file into any app.
 //
@@ -17,6 +18,7 @@ function sign(secret, { id, to, text, ts, cb = '', sim = '' }) {
 const b64url = (x) => Buffer.from(x).toString('base64url');
 
 // OAuth access token for the FCM v1 API from a service account (RS256 JWT grant), cached until near expiry.
+const LIMIT = () => AbortSignal.timeout(6000);
 const tokenCache = new Map();
 async function accessToken(sa) {
   const hit = tokenCache.get(sa.client_email);
@@ -27,7 +29,7 @@ async function accessToken(sa) {
     aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 }));
   const signature = crypto.createSign('RSA-SHA256').update(`${head}.${claim}`).sign(sa.private_key, 'base64url');
   const res = await fetch('https://oauth2.googleapis.com/token', {
-    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    signal: LIMIT(), method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: `${head}.${claim}.${signature}` }),
   });
   const body = await res.json();
@@ -49,7 +51,7 @@ async function sendSms({ serviceAccount, deviceToken, secret, to, text, id = cry
   if (simSlot !== undefined && simSlot !== null) data.sim = String(simSlot);
   data.sig = sign(secret, data);
   const res = await fetch(`https://fcm.googleapis.com/v1/projects/${serviceAccount.project_id}/messages:send`, {
-    method: 'POST',
+    signal: LIMIT(), method: 'POST',
     headers: { Authorization: `Bearer ${await accessToken(serviceAccount)}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ message: { token: deviceToken, data, android: { priority: 'HIGH', ttl: `${ttlSeconds}s` } } }),
   });

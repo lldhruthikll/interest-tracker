@@ -8,7 +8,7 @@ if (!JWT_SECRET) throw new Error('JWT_SECRET must be set');
 const WINDOW_MS = 15 * 60 * 1000;
 const MAX_FAILS = 10;
 const fails = new Map(); // "username|ip" -> { count, resetAt }
-const key = (req) => `${req.body?.username}|${req.ip}`;
+const key = (req) => `${String(req.body?.username).slice(0, 64)}|${req.ip}`;
 const loginLimiter = {
   blocked(req) {
     const e = fails.get(key(req));
@@ -16,6 +16,7 @@ const loginLimiter = {
     return !!e && e.count >= MAX_FAILS;
   },
   fail(req) {
+    if (fails.size > 5000) for (const [k, e] of fails) if (e.resetAt <= Date.now()) fails.delete(k); // made-up names must not pile up
     const e = fails.get(key(req));
     if (e && e.resetAt > Date.now()) e.count++;
     else fails.set(key(req), { count: 1, resetAt: Date.now() + WINDOW_MS });
@@ -24,6 +25,9 @@ const loginLimiter = {
 };
 const _resetLoginLimiter = () => fails.clear();
 
+// v = User.tokenVersion: raising it signs out every token issued before. Tokens from before versions count as 0.
+const issueToken = (user) => jwt.sign({ userId: user.id, v: user.tokenVersion }, JWT_SECRET, { expiresIn: '30d' });
+
 async function authenticate(req, res, next) {
   try {
     const token = (req.headers.authorization || '').split(' ')[1];
@@ -31,8 +35,8 @@ async function authenticate(req, res, next) {
     let payload;
     try { payload = jwt.verify(token, JWT_SECRET); } catch { return res.status(401).json({ error: 'Invalid or expired token' }); }
     const user = await prisma.user.findUnique({ where: { id: payload.userId } });
-    if (!user || !user.active) return res.status(401).json({ error: 'Invalid or expired token' });
-    req.user = { id: user.id, role: user.role, payerId: user.payerId, mustChangePassword: user.mustChangePassword };
+    if (!user || !user.active || (payload.v ?? 0) !== user.tokenVersion) return res.status(401).json({ error: 'Invalid or expired token' });
+    req.user = { id: user.id, role: user.role, payerId: user.payerId, mustChangePassword: user.mustChangePassword, upiId: user.upiId };
     next();
   } catch (e) { next(e); }
 }
@@ -43,4 +47,4 @@ const requireRole = (...roles) => (req, res, next) =>
 const requirePasswordChanged = (req, res, next) =>
   req.user.mustChangePassword ? res.status(403).json({ error: 'PASSWORD_CHANGE_REQUIRED' }) : next();
 
-module.exports = { authenticate, requireRole, requirePasswordChanged, loginLimiter, _resetLoginLimiter, JWT_SECRET };
+module.exports = { issueToken, authenticate, requireRole, requirePasswordChanged, loginLimiter, _resetLoginLimiter, JWT_SECRET };

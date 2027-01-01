@@ -1,10 +1,12 @@
 /**
  * DB Reset Script
- * Truncates all data except the User table (keeps admin login).
- * Run with: node scripts/reset-db.js
+ * Deletes the lending data (loans, payments, borrowers) of a database on this computer. Logins and rent stay.
+ * Run with: node scripts/local.js node scripts/reset-db.js
  */
 
 const { PrismaClient } = require('@prisma/client');
+const { assertSafeDatabaseUrl } = require('../src/lib/dbGuard');
+assertSafeDatabaseUrl(process.env.DATABASE_URL); // never the live one
 const prisma = new PrismaClient();
 
 async function resetDatabase() {
@@ -18,6 +20,9 @@ async function resetDatabase() {
 
   deleted.payments = await prisma.payment.deleteMany({});
   console.log(`✓ Deleted ${deleted.payments.count} Payment rows`);
+
+  deleted.repayments = await prisma.principalRepayment.deleteMany({});
+  console.log(`✓ Deleted ${deleted.repayments.count} PrincipalRepayment rows`);
 
   deleted.interestRecords = await prisma.interestRecord.deleteMany({});
   console.log(`✓ Deleted ${deleted.interestRecords.count} InterestRecord rows`);

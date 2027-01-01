@@ -86,12 +86,12 @@ test('editing start date drops unpaid dues off the new schedule', async () => {
   assert.deepEqual((await dues(borrowerId)).map((d) => d.due), ['2026-08-29']);
 });
 
-test('editing start date keeps dues that have any payment', async () => {
+test('editing start date moves a paid month to its new due day, so it is not charged twice', async () => {
   const { borrowerId, loanId } = await newLoan('2026-07-20', 200, '2026-09-05');
   const [aug20] = await dues(borrowerId);
   assert.equal((await call(`/api/interest-records/${aug20.id}/clear`, 'PUT')).status, 200);
   assert.equal((await call(`/api/loans/${loanId}`, 'PUT', { startDate: '2026-07-29' })).status, 200);
-  assert.deepEqual((await dues(borrowerId)).map((d) => [d.due, d.paid]), [['2026-08-20', 200], ['2026-08-29', 0]]);
+  assert.deepEqual((await dues(borrowerId)).map((d) => [d.due, d.paid]), [['2026-08-29', 200]]);
 });
 
 test('dashboard uses IST today: a due dated today is due today, not overdue/upcoming', async () => {

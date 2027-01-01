@@ -25,7 +25,7 @@ function addDays(d, n) {
 function addMonths(period, n) {
   const [y, m] = period.split('-').map(Number);
   const total = y * 12 + (m - 1) + n;
-  return `${Math.floor(total / 12)}-${pad((total % 12) + 1)}`;
+  return `${String(Math.floor(total / 12)).padStart(4, '0')}-${pad((total % 12) + 1)}`;
 }
 
 function daysInMonth(period) {
@@ -35,7 +35,8 @@ function daysInMonth(period) {
 
 const clampDay = (period, day) => `${period}-${pad(Math.min(day, daysInMonth(period)))}`;
 
+// 1950 to 2099: typing 12/18/26 in a date box gives the year 0026.
 const isValidDateStr = (s) =>
-  typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(toDbDate(s)) && toDateOnly(toDbDate(s)) === s;
+  typeof s === 'string' && /^(19[5-9]|20\d)\d-\d{2}-\d{2}$/.test(s) && !isNaN(toDbDate(s)) && toDateOnly(toDbDate(s)) === s;
 
 module.exports = { todayIST, istDate, addDays, toDateOnly, toDbDate, periodOf, addMonths, daysInMonth, clampDay, isValidDateStr };

@@ -38,8 +38,9 @@ export const notesFor = (months, amount) => `For: ${split(months, amount).filter
 export function amountAt(months, f, step) {
   const caps = split(months, Infinity).map((m) => m.cap), total = caps.reduce((s, c) => s + c, 0);
   const x = Math.min(Math.max(f, 0), 1) * months.length, k = Math.min(Math.floor(x), months.length - 1);
-  const within = Math.min(x - k, 1), part = within > 0.9 ? 1 : k === 0 && within < 0.05 ? 0 : within; // snap to a full month / zero
+  const within = Math.min(x - k, 1), part = within > 0.9 ? 1 : within < (k ? 0.02 : 0.05) ? 0 : within; // snap to a full month / zero
   const a = caps.slice(0, k).reduce((s, c) => s + c, 0) + caps[k] * part;
+  if (part === 0 || part === 1) return Math.round(a * 100) / 100; // whole months to the paisa: rounding would leave a bit unpaid
   return Math.min(Math.round(a / step) * step, total);
 }
 
@@ -61,13 +62,12 @@ export function tenantTapeMonths(agreement, first) {
   return list.slice(0, 3);
 }
 
-// Loan: the clicked month, the loan's other unpaid months (oldest first), then coming months while the loan is active.
-// first = null means "pay the next month early" (starts at loan.upcomingDueDate).
+// Loan: the clicked month, then its other unpaid and coming months, oldest first.
+// first = null means "pay the next month early" (starts at loan.upcoming).
 export function loanTapeMonths(loan, first) {
   const m = (r) => ({ period: String(r.dueDate).slice(0, 7), due: Number(r.amount), paid: Number(r.paidAmount) });
-  const list = first ? [m(first), ...loan.interestRecords.filter((r) => r.id !== first.id && Number(r.amount) > Number(r.paidAmount))
-    .sort((x, y) => String(x.dueDate).localeCompare(String(y.dueDate))).map(m)] : [];
-  let p = first ? loan.interestRecords.map((r) => String(r.dueDate).slice(0, 7)).sort().pop() : addMonths(loan.upcomingDueDate.slice(0, 7), -1);
-  while (list.length < 3 && loan.status === 'ACTIVE') { p = addMonths(p, 1); list.push({ period: p, due: Number(loan.monthlyInterest), paid: 0 }); }
+  const coming = loan.status === 'ACTIVE' ? loan.upcoming.map((u) => ({ period: u.dueDate.slice(0, 7), due: Number(u.amount), paid: 0 })) : [];
+  const rest = first ? loan.interestRecords.filter((r) => r.id !== first.id && Number(r.amount) > Number(r.paidAmount)).map(m) : [];
+  const list = [...(first ? [m(first)] : []), ...[...rest, ...coming].sort((x, y) => x.period.localeCompare(y.period))];
   return list.slice(0, 3);
 }

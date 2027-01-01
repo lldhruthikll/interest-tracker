@@ -13,7 +13,9 @@ React + Vite frontend, Node.js + Express API, PostgreSQL through Prisma.
 - Monthly interest records are created on each due date (a loan started on 15 March is due on the 15th of every month; 31st clamps to month end).
 - Payments are applied oldest month first. Edit or delete a payment and the months it paid are recalculated.
 - Dashboard shows interest received this month, total collected to date and lending expenses (for example legal fees).
-- Close and reopen loans; Excel export of pending interest, borrower summaries and payment history.
+- **Principal returned**: part of the principal can come back at any time. The monthly interest drops with it (same rate, or an amount you type), and the month it happens in is split by days. It is never counted as income.
+- **Close loan** works out what is due on that day (unpaid months plus the days since the last due date), records what you received and marks the rest as written off or waived. A closed loan can be re-opened. Loans are never deleted, so everything received stays in the totals.
+- Excel export of pending interest, borrower summaries, payments, principal returned and expenses.
 
 ### Rent and other monthly income
 - Create a **category** per income source and name its parts, for example *Building / Shop / Tenant* or *Lot / Pass / Regular*. Categories can have one level (units only) or two (places and units).
@@ -32,13 +34,21 @@ React + Vite frontend, Node.js + Express API, PostgreSQL through Prisma.
 - People you borrowed from, with borrowed and repaid entries. A tenant's rent can be passed straight on to someone you owe.
 
 ### Across the app
-- **Overview** of every ledger: received, total collected to date, expenses, pending, overdue, money lent out, money you owe, and a 12-month chart.
-- **Calendar** of every due date, search by name, phone or unit, light and dark themes, layouts that work on phones.
-- **SMS** due-date reminders and payment receipts through an Android SMS gateway, with switches per account, category, Lending and person. See [docs/sms-reminders.md](docs/sms-reminders.md).
+- **Overview** of every ledger: received, total collected to date, expenses, pending, overdue, money lent out, money you owe, and a 12-month chart. Each figure opens the list behind it, and the month strip shows what is due day by day.
+- **Collect**: everyone who owes something, most overdue first, with call, WhatsApp, **Mark paid** and undo, one at a time or several together.
+- **Analytics**: collected, profit, billed against paid, on-time share, average delay, age of unpaid money, payment methods, a payment record per person, loans, occupancy, expenses and the months ahead, for any period and ledger, compared with the period before. Charts have a table view, and the tables export to Excel.
+- **Profit** for a year, by month and ledger: collected plus advance kept, less expenses and principal written off.
+- **Remind on WhatsApp**: opens WhatsApp with the unpaid months written out; you press send. With a UPI ID in Settings the message carries a pay link that opens the payer's UPI app with the amount filled in.
+- **Statements and receipts** for tenants and borrowers, printed or saved as PDF from the browser.
+- **Change history** (Settings): what was added, changed or deleted, with the old and new values. Deleted payments, expenses, *Money I owe* entries and borrowers without loans can be restored from it.
+- **Calendar** of every due date, search by name, phone or unit, light and dark themes, phone layouts with a bottom bar and slide-up forms, and an icon when added to a phone's home screen.
+- **Hide amounts** (the eye button) covers every figure on that device, except in the boxes you type in; printed statements and messages keep theirs. Paid months can be folded away.
+- **SMS** due-date reminders, optional ones some days before and after, and payment receipts through an Android SMS gateway, with switches per account, category, Lending and person. See [docs/sms-reminders.md](docs/sms-reminders.md).
 
 ### Accounts and privacy
 - Roles: **Admin** (manages family member logins), **Member** (own books) and **Payer** (tenant portal).
 - Every query is scoped to the signed-in owner: no one, the admin included, sees another member's data.
+- Changing a password signs out every other device; **Sign out other devices** in Settings does it without a new password.
 - The tenant portal is read-only and shows only that tenant's units, dues, payments and advance.
 
 ---
@@ -162,6 +172,12 @@ Deploy the backend before (or together with) the frontend when a release changes
 | `PORT` | backend | Optional, defaults to 5000 |
 | `JOB_SECRET`, `SMS_*` | backend | Reminder job key and SMS gateway settings, see [docs/sms-reminders.md](docs/sms-reminders.md) |
 | `VITE_API_URL` | frontend | API base URL in production builds |
+
+---
+
+## Backups
+
+A separate private repository backs up the database every day, checks each backup by restoring it, encrypts it and keeps it for 90 days. Its README has the restore steps.
 
 ---
 

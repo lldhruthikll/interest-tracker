@@ -1,7 +1,7 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { formatINR, todayIST } from '../lib/format';
+import { formatINR, formatDate, todayIST } from '../lib/format';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const pad = (n) => String(n).padStart(2, '0');
@@ -29,7 +29,7 @@ export default function DueCalendar({ events = [], month, onMonthChange, subtitl
     <div className="glass rounded-xl3 p-4 sm:p-6">
       <div className="mb-5 flex items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-black">{MONTHS[month0]} {year}</h2>
+          <h2 className="text-lg font-black sm:text-xl">{MONTHS[month0]} {year}</h2>
           {subtitle && <p className="text-sm font-semibold text-muted">{subtitle}</p>}
         </div>
         <div className="flex items-center gap-2">
@@ -38,7 +38,27 @@ export default function DueCalendar({ events = [], month, onMonthChange, subtitl
           <button type="button" aria-label="Next month" className="btn !p-2.5" onClick={() => go(year, month0 + 1)}><ChevronRight size={18} /></button>
         </div>
       </div>
-      <div className="overflow-x-auto">
+      {/* phones: a list of the days that have something due */}
+      <ul className="space-y-4 sm:hidden">
+        {byDate.size === 0 && <li className="py-6 text-center font-bold text-muted">Nothing due this month.</li>}
+        {[...byDate.keys()].sort().map((date) => (
+          <li key={date}>
+            <h3 className="mb-1.5 text-sm font-extrabold">{formatDate(date)}{date === todayStr && ' · Today'}</h3>
+            <div className="space-y-2">
+              {byDate.get(date).map((e, i) => {
+                const [tone, word] = eventState(e, todayStr);
+                return (
+                  <Link key={i} to={e.link} className="glass-in flex items-center justify-between gap-3 rounded-2xl p-3.5">
+                    <span className="min-w-0"><span className="block font-extrabold">{e.title}</span><span className="text-sm font-semibold text-muted">{e.ledgerName}</span></span>
+                    <span className="flex shrink-0 flex-col items-end gap-1"><span className="font-black tabnum">{formatINR(Math.max(e.amount - e.paid, 0) || e.amount)}</span><span className={`pill tone-${tone}`}>{word}</span></span>
+                  </Link>
+                );
+              })}
+            </div>
+          </li>
+        ))}
+      </ul>
+      <div className="hidden overflow-x-auto sm:block">
         <div className="min-w-[640px]">
           <div className="mb-2 grid grid-cols-7 gap-2 text-center">
             {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d) => <div key={d} className="py-1 text-xs font-extrabold text-muted">{d}</div>)}
@@ -63,7 +83,7 @@ export default function DueCalendar({ events = [], month, onMonthChange, subtitl
                         <Link key={i} to={e.link} className={`tone-${tone} block truncate rounded-lg px-1.5 py-1 text-[11px] font-bold`}
                           title={`${e.ledgerName}: ${e.title} - ${word} - ${formatINR(left || e.amount)}`}>
                           <div className="truncate">{e.title}</div>
-                          <div className="tabnum text-[10px]">{formatINR(left || e.amount)} · {word}</div>
+                          <div className="tabnum whitespace-normal text-[10px]">{formatINR(left || e.amount)} · {word}</div>
                         </Link>
                       );
                     })}

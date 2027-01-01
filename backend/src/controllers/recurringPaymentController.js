@@ -3,9 +3,10 @@ const { parseAmountPaise, toPaise, fromPaise } = require('../lib/money');
 const { HttpError, ValidationError, parseId } = require('../lib/errors');
 const { todayIST, toDateOnly, toDbDate, isValidDateStr } = require('../lib/dates');
 const { requireOwned } = require('../lib/ownerDb');
-const { lockAgreement, syncAgreement, agreementBalances } = require('../services/recurringSync');
+const { OPENING, lockAgreement, syncAgreement, agreementBalances } = require('../services/recurringSync');
 const { linkRepayment } = require('./debtController');
 const { sendReceipt } = require('../services/receiptSms');
+const { logDelete } = require('../services/history');
 
 const METHODS = ['CASH', 'UPI', 'BANK', 'CHEQUE']; // ADVANCE is created only by settlement
 
@@ -19,8 +20,10 @@ function validate(agreement, { amount, paymentDate, method, notes }) {
   return { amount: fromPaise(amountPaise), paymentDate: toDbDate(paymentDate), method, notes: notes || null };
 }
 
-async function finish(tx, agreementId, payment, repayment = null) {
+// taken: money was taken off (edit, delete). The months it leaves unpaid follow the rent in force, like any unpaid month at a rent change.
+async function finish(tx, agreementId, payment, repayment = null, taken = false) {
   await syncAgreement(tx, agreementId);
+  await syncAgreement(tx, agreementId, taken ? { repriceFrom: OPENING } : {}); // the first one found out which months are unpaid now
   return { payment, repayment, balances: await agreementBalances(tx, agreementId) };
 }
 
@@ -33,10 +36,11 @@ async function lockedAgreement(tx, id) {
 
 // A settled (ENDED) ledger is closed: editing its payments would undo refunds already made.
 async function requireEditable(tx, id) {
-  const p = await requireOwned(tx, 'recurringPayment', id);
+  let p = await requireOwned(tx, 'recurringPayment', id);
   if (p.method === 'ADVANCE') throw new ValidationError('Advance-applied payments are managed by settlement');
   const agreement = await lockedAgreement(tx, p.agreementId);
   if (agreement.status === 'ENDED') throw new HttpError(409, 'Agreement is settled; its payments cannot be changed');
+  p = await requireOwned(tx, 'recurringPayment', id); // again: another edit may have finished while this one waited
   return { old: p, agreement };
 }
 
@@ -73,7 +77,7 @@ async function updatePayment(req, res) {
       notes: pick('notes', old.notes),
     });
     const payment = await tx.recurringPayment.update({ where: { id }, data });
-    return finish(tx, agreement.id, payment, await linkRepayment(tx, payment, req.body.repayTo));
+    return finish(tx, agreement.id, payment, await linkRepayment(tx, payment, req.body.repayTo, old), toPaise(data.amount) < toPaise(old.amount));
   });
   res.json(out);
 }
@@ -82,8 +86,12 @@ async function deletePayment(req, res) {
   const id = parseId(req.params.id);
   const out = await req.db.$transaction(async (tx) => {
     const { old } = await requireEditable(tx, id);
+    const link = await tx.debtEntry.findUnique({ where: { paymentId: id } });
+    // what the months due so far cost and when they were due, for a restore. Months still ahead follow the rent and due day of their time.
+    const paid = await tx.recurringDue.findMany({ where: { agreementId: old.agreementId, period: { not: OPENING }, paidAmount: { gt: 0 }, dueDate: { lte: toDbDate(todayIST()) } }, select: { period: true, amount: true, dueDate: true } });
+    await logDelete(tx, 'RecurringPayment', old, { row: old, creditorId: link?.creditorId, passedOn: link?.amount, months: paid });
     await tx.recurringPayment.delete({ where: { id } });
-    return finish(tx, old.agreementId, null);
+    return finish(tx, old.agreementId, null, null, true);
   });
   res.json(out);
 }

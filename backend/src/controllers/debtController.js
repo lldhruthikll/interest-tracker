@@ -4,6 +4,7 @@ const { HttpError, ValidationError, parseId, fields } = require('../lib/errors')
 const { parseAmountPaise, toPaise, fromPaise } = require('../lib/money');
 const { todayIST, toDateOnly, toDbDate, isValidDateStr, periodOf } = require('../lib/dates');
 const { requireOwned } = require('../lib/ownerDb');
+const { logDelete } = require('../services/history');
 
 const CREDITOR = { name: 'text', phone: 'opt', notes: 'opt' };
 const TYPES = ['BORROWED', 'REPAID'];
@@ -46,27 +47,33 @@ async function createCreditorWithDebt(tx, body) {
 }
 
 // Inside a rent payment's transaction, after the payment row is written. repayTo:
-//   undefined → keep the current link, re-capped to the payment's new amount/date (edit path)
+//   undefined → keep the current link (edit path)
 //   null → no link; { creditorId } → link to that person; { newCreditor: {name, phone, amount, date} } → create, then link
-// Passes on min(payment amount, what is still owed); the rest stays with the owner.
-async function linkRepayment(tx, payment, repayTo) {
+// Passes on min(payment amount, what is still owed); the rest stays with the owner. was = the payment before an edit:
+// while its amount and the person stay the same, so does what was passed on.
+async function linkRepayment(tx, payment, repayTo, was) {
   const old = await tx.debtEntry.findUnique({ where: { paymentId: payment.id } });
   if (repayTo === undefined && !old) return null;
-  if (old) await tx.debtEntry.delete({ where: { id: old.id } });
   const target = repayTo === undefined ? { creditorId: old.creditorId } : repayTo;
+  if (target !== null && typeof target !== 'object') throw new ValidationError('repayTo must be an object or null');
+  const same = old && target && !target.newCreditor && parseId(target.creditorId) === old.creditorId;
+  if (same && was && toPaise(was.amount) === toPaise(payment.amount)) return tx.debtEntry.update({ where: { id: old.id }, data: { date: payment.paymentDate } });
+  const drop = async () => { await logDelete(tx, 'DebtEntry', old); await tx.debtEntry.delete({ where: { id: old.id } }); };
+  if (old && !same) await drop();
   if (target === null) return null;
-  if (typeof target !== 'object') throw new ValidationError('repayTo must be an object or null');
   // created from the rent box: borrowed no later than this first repayment unless a date is given
   const creditor = target.newCreditor ? await createCreditorWithDebt(tx, { date: toDateOnly(payment.paymentDate), ...target.newCreditor })
     : await requireOwned(tx, 'creditor', parseId(target.creditorId));
   await lockCreditor(tx, creditor.id);
-  const left = await leftPaise(tx, creditor.id);
+  const left = await leftPaise(tx, creditor.id) + (same ? toPaise(old.amount) : 0);
   if (left <= 0) {
+    if (same) await drop();
     if (repayTo === undefined) return null; // repaid in full by other entries since; nothing left to pass on
     throw new ValidationError(`${creditor.name} is already fully repaid`);
   }
-  return tx.debtEntry.create({ data: { creditorId: creditor.id, type: 'REPAID', paymentId: payment.id,
-    date: payment.paymentDate, amount: fromPaise(Math.min(toPaise(payment.amount), left)) } });
+  const data = { date: payment.paymentDate, amount: fromPaise(Math.min(toPaise(payment.amount), left)) };
+  return same ? tx.debtEntry.update({ where: { id: old.id }, data })
+    : tx.debtEntry.create({ data: { ...data, creditorId: creditor.id, type: 'REPAID', paymentId: payment.id } });
 }
 
 // For the rent payment box: the person this agreement's latest payment was passed on to, if still owed.
@@ -125,8 +132,12 @@ async function updateCreditor(req, res) {
 // Removes the person and their whole log; linked rent payments stay, only the link goes.
 async function deleteCreditor(req, res) {
   const id = parseId(req.params.id);
-  await requireOwned(req.db, 'creditor', id);
-  await req.db.creditor.delete({ where: { id } });
+  await req.db.$transaction(async (tx) => {
+    const row = await requireOwned(tx, 'creditor', id);
+    await lockCreditor(tx, id); // a line being added right now is in the copy, or fails
+    await logDelete(tx, 'Creditor', row, { row, entries: await tx.debtEntry.findMany({ where: { creditorId: id }, orderBy: { id: 'asc' } }) });
+    await tx.creditor.delete({ where: { id } });
+  });
   res.json({ deleted: true });
 }
 
@@ -155,10 +166,11 @@ async function deleteEntry(req, res) {
     if (e.type === 'BORROWED' && await leftPaise(tx, e.creditorId) < toPaise(e.amount)) {
       throw new HttpError(409, 'Deleting this would make the amount owed negative');
     }
+    await logDelete(tx, 'DebtEntry', e, { row: e });
     await tx.debtEntry.delete({ where: { id } });
   });
   res.json({ deleted: true });
 }
 
 module.exports = { listCreditors, createCreditor, getCreditor, updateCreditor, deleteCreditor, addEntry, deleteEntry,
-  linkRepayment, suggestedCreditorId, debtSummary, dateParam };
+  linkRepayment, lockCreditor, leftPaise, suggestedCreditorId, debtSummary, dateParam };

@@ -7,6 +7,7 @@ const adminController = require('../controllers/adminController');
 const authController = require('../controllers/authController');
 const borrowerController = require('../controllers/borrowerController');
 const loanController = require('../controllers/loanController');
+const settlementController = require('../controllers/settlementController');
 const paymentController = require('../controllers/paymentController');
 const dashboardController = require('../controllers/dashboardController');
 const reportController = require('../controllers/reportController');
@@ -19,7 +20,13 @@ const debtController = require('../controllers/debtController');
 const expenseController = require('../controllers/expenseController');
 const reminderController = require('../controllers/reminderController');
 const searchController = require('../controllers/searchController');
+const historyController = require('../controllers/historyController');
 const { forOwner } = require('../lib/ownerDb');
+const { recordChanges } = require('../services/history');
+const { once } = require('../middleware/once');
+const { openPayLink } = require('../services/collect');
+const { getProfit } = require('../controllers/profitController');
+const analyticsController = require('../controllers/analyticsController');
 
 // Public auth routes
 router.post('/auth/login', wrap(authController.login));
@@ -27,6 +34,7 @@ router.post('/auth/login', wrap(authController.login));
 // Authenticated, password change allowed while flagged
 router.get('/auth/profile', authenticate, wrap(authController.getProfile));
 router.post('/auth/change-password', authenticate, wrap(authController.changePassword));
+router.post('/auth/sign-out-others', authenticate, wrap(authController.signOutOthers));
 
 // Family accounts administration (ADMIN only)
 router.get('/admin/members', authenticate, requireRole('ADMIN'), wrap(adminController.listMembers));
@@ -36,15 +44,28 @@ router.put('/admin/members/:id', authenticate, requireRole('ADMIN'), wrap(adminC
 // Scheduled jobs: authenticated by X-Job-Key (JOB_SECRET), not a user session
 router.post('/jobs/rent-reminders', wrap(reminderController.rentReminders));
 
+// Public: a WhatsApp pay link, checked by its signature
+router.get('/pay/:code', wrap(openPayLink));
+
 // Owner routes: every query below goes through req.db, pinned to the caller's ownerId.
-const ownerScope = (req, res, next) => { req.db = forOwner(req.user.id); next(); };
-router.use(authenticate, requirePasswordChanged, requireRole('ADMIN', 'MEMBER'), ownerScope);
+// Writes also collect what changed for the change history; previews roll back, and a restore writes its own line.
+const ownerScope = (req, res, next) => {
+  if (req.method === 'GET' || req.path.endsWith('/preview') || req.path.startsWith('/history/')) { req.db = forOwner(req.user.id); return next(); }
+  req.changes = [];
+  req.db = forOwner(req.user.id, req.changes);
+  return recordChanges(req, res, next);
+};
+router.use(authenticate, requirePasswordChanged, requireRole('ADMIN', 'MEMBER'), once, ownerScope);
 
 // Sidebar search across tenants and borrowers
 router.get('/search', wrap(searchController.search));
 
 // Account preferences
 router.put('/me/preferences', wrap(authController.updatePreferences));
+
+// Change history
+router.get('/history', wrap(historyController.listHistory));
+router.post('/history/:id/restore', wrap(historyController.restore));
 
 // Dashboard
 router.get('/dashboard', wrap(dashboardController.getDashboardStats));
@@ -54,6 +75,7 @@ router.get('/analytics/monthly', wrap(dashboardController.getMonthlyAnalytics));
 
 // Combined overview + calendar across lending and every category
 router.get('/overview', wrap(overviewController.getOverview));
+router.get('/overview/breakdown', wrap(overviewController.getBreakdown));
 router.get('/calendar', wrap(overviewController.getCalendar));
 
 // Borrowers
@@ -66,7 +88,12 @@ router.delete('/borrowers/:id', wrap(borrowerController.deleteBorrower));
 // Loans
 router.post('/loans', wrap(loanController.createLoan));
 router.put('/loans/:id', wrap(loanController.updateLoan));
-router.put('/loans/:id/status', wrap(loanController.updateLoanStatus));
+router.put('/loans/:id/status', wrap(settlementController.reopen));
+router.post('/loans/:id/repayments/preview', wrap(settlementController.previewRepayment));
+router.post('/loans/:id/repayments', wrap(settlementController.addRepayment));
+router.delete('/loans/:id/repayments/last', wrap(settlementController.undoRepayment));
+router.post('/loans/:id/settle/preview', wrap(settlementController.previewSettle));
+router.post('/loans/:id/settle', wrap(settlementController.settle));
 router.delete('/loans/:id', wrap(loanController.deleteLoan));
 
 // Interest Records (Quick Clear Due)
@@ -134,6 +161,9 @@ router.delete('/debt-entries/:id', wrap(debtController.deleteEntry));
 
 // Reports
 router.get('/reports/excel', wrap(reportController.exportExcelReport));
+router.get('/reports/profit', wrap(getProfit));
+router.get('/reports/analytics', wrap(analyticsController.getAnalytics));
+router.get('/reports/analytics/export', wrap(analyticsController.exportAnalytics));
 router.get('/reports/all', wrap(reportController.exportAll));
 
 module.exports = router;

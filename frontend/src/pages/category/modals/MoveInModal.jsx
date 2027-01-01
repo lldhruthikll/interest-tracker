@@ -20,7 +20,9 @@ export default function MoveInModal({ open, cat, unitId, onClose, onDone }) {
   const [payerMode, setPayerMode] = useState('existing'); // 'existing' | 'new'
   const [search, setSearch] = useState('');
   const [payers, setPayers] = useState([]);
-  const [payerId, setPayerId] = useState('');
+  const [chosen, setChosen] = useState(null); // stays picked, and shown, while the search changes
+  const payerId = chosen?.id ?? '';
+  const options = chosen && !payers.some((p) => p.id === chosen.id) ? [chosen, ...payers] : payers;
   const [np, setNp] = useState({ name: '', phone: '' });
   const [preview, setPreview] = useState(null);
   const [error, setError] = useState('');
@@ -33,8 +35,9 @@ export default function MoveInModal({ open, cat, unitId, onClose, onDone }) {
   };
 
   useEffect(() => {
-    const t = setTimeout(() => api.getPayers(search).then(setPayers).catch(() => setPayers([])), 250);
-    return () => clearTimeout(t);
+    let live = true;
+    const t = setTimeout(() => api.getPayers(search).then((r) => live && setPayers(r)).catch(() => live && setPayers([])), 250);
+    return () => { live = false; clearTimeout(t); };
   }, [search]);
 
   const { startDate, dueDay, timing, firstMonthRule, amount } = f;
@@ -84,9 +87,9 @@ export default function MoveInModal({ open, cat, unitId, onClose, onDone }) {
           {payerMode === 'existing' ? (
             <>
               <Field label={`Search ${cat.payerLabel.toLowerCase()} by name or phone`} value={search} onChange={(e) => setSearch(e.target.value)} />
-              <Select label={cat.payerLabel} value={payerId} onChange={(e) => setPayerId(e.target.value)}>
+              <Select label={cat.payerLabel} value={payerId} onChange={(e) => setChosen(options.find((p) => String(p.id) === e.target.value) ?? null)}>
                 <option value="">Select…</option>
-                {payers.map((p) => <option key={p.id} value={p.id}>{p.name} · {p.phone}</option>)}
+                {options.map((p) => <option key={p.id} value={p.id}>{p.name} · {p.phone}</option>)}
               </Select>
             </>
           ) : (

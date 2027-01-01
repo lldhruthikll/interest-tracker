@@ -20,6 +20,11 @@ model User {
   smsReminders        Boolean  @default(false) // text tenants on their due date via the SMS Push Gateway
   lendingSmsReminders Boolean  @default(true) // Lending's own switches (Lending is not a Category); master switch above must be on too
   lendingSmsReceipts  Boolean  @default(true)
+  tokenVersion        Int      @default(0) // raised to sign out every device holding an older token
+  remindBeforeDays    Int      @default(0) // extra reminder SMS this many days before / after the due date; 0 = off
+  remindAfterDays     Int      @default(0)
+  upiId               String? // where WhatsApp pay links send the money
+  upiName             String?
   payerId             Int?     @unique
   payer               Payer?   @relation("PayerLogin", fields: [payerId], references: [id])
 
@@ -41,6 +46,8 @@ model User {
   creditors          Creditor[]
   debtEntries        DebtEntry[]
   expenses           Expense[]
+  loanRepayments     PrincipalRepayment[]
+  changes            ChangeLog[]
 }
 
 model Borrower {
@@ -61,23 +68,47 @@ model Borrower {
 }
 
 model Loan {
-  id              Int              @id @default(autoincrement())
+  id              Int                  @id @default(autoincrement())
   ownerId         Int
-  owner           User             @relation(fields: [ownerId], references: [id])
+  owner           User                 @relation(fields: [ownerId], references: [id])
   borrowerId      Int
-  borrower        Borrower         @relation(fields: [borrowerId], references: [id], onDelete: Cascade)
-  principal       Decimal          @db.Decimal(12, 2)
-  monthlyInterest Decimal          @db.Decimal(12, 2)
-  startDate       DateTime         @db.Date
+  borrower        Borrower             @relation(fields: [borrowerId], references: [id], onDelete: Cascade)
+  principal       Decimal              @db.Decimal(12, 2) // still with the borrower
+  monthlyInterest Decimal              @db.Decimal(12, 2) // on that principal
+  startDate       DateTime             @db.Date
   dueDay          Int // Day of the month (1-31)
-  status          String           @default("ACTIVE") // ACTIVE, CLOSED
+  status          String               @default("ACTIVE") // ACTIVE, CLOSED
+  closedOn        DateTime?            @db.Date // set when closed through a settlement
   notes           String?
-  createdAt       DateTime         @default(now())
-  updatedAt       DateTime         @updatedAt
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
   interestRecords InterestRecord[]
   payments        Payment[]
+  repayments      PrincipalRepayment[]
+  droppedMonths   Json? // unpaid months a start date edit dropped: { which month: rates }, in case the date is put back
 
   @@index([ownerId])
+}
+
+// Principal that came back. The month it falls in is charged by days: interestBefore up to `date`, interestAfter from it.
+model PrincipalRepayment {
+  id             Int      @id @default(autoincrement())
+  ownerId        Int
+  owner          User     @relation(fields: [ownerId], references: [id])
+  loanId         Int
+  loan           Loan     @relation(fields: [loanId], references: [id], onDelete: Restrict)
+  amount         Decimal  @db.Decimal(12, 2) // money returned
+  writtenOff     Decimal  @default(0) @db.Decimal(12, 2) // given up at settlement
+  date           DateTime @db.Date
+  interestBefore Decimal  @db.Decimal(12, 2)
+  interestAfter  Decimal  @db.Decimal(12, 2)
+  settlement     Boolean  @default(false) // the row written by closing the loan
+  monthsBefore   Json? // closing only: { due date: rates } of the unpaid months it dropped, for re-opening
+  notes          String?
+  createdAt      DateTime @default(now())
+
+  @@index([ownerId])
+  @@index([loanId])
 }
 
 model InterestRecord {
@@ -90,7 +121,9 @@ model InterestRecord {
   periodName  String // e.g. "April 2026"
   amount      Decimal             @db.Decimal(12, 2) // Monthly interest amount expected
   paidAmount  Decimal             @default(0) @db.Decimal(12, 2)
-  status      String              @default("PENDING") // PENDING, PARTIALLY_PAID, PAID
+  waived      Decimal             @default(0) @db.Decimal(12, 2) // given up at settlement; already taken off `amount`
+  status      String              @default("PENDING") // PENDING, PARTIALLY_PAID, PAID, WAIVED
+  rates       Json? // paise per month: [before the first principal repayment, after it, after the second, ...] when it was billed
   createdAt   DateTime            @default(now())
   updatedAt   DateTime            @updatedAt
   allocations PaymentAllocation[]
@@ -350,4 +383,21 @@ model DebtEntry {
 
   @@index([ownerId])
   @@index([creditorId])
+}
+
+// What the owner did, newest first. snapshot (deletes only) holds the full rows, so Restore can put them back.
+model ChangeLog {
+  id         Int       @id @default(autoincrement())
+  ownerId    Int
+  owner      User      @relation(fields: [ownerId], references: [id])
+  at         DateTime  @default(now())
+  action     String // CREATED, UPDATED, DELETED, RESTORED, or an event such as PASSWORD
+  entity     String // model name
+  entityId   Int?
+  title      String
+  changes    Json? // { field: [old, new] }
+  snapshot   Json?
+  restoredAt DateTime?
+
+  @@index([ownerId, at])
 }

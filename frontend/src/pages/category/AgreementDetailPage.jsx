@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import PaidFold from '../../components/PaidFold';
 import { Link, useParams } from 'react-router-dom';
 import { api } from '../../api/client';
-import { Button, Card, Modal, Field, StatCard, StatusPill, Table, Loading, ErrorNote, PageHeader, SmsToggle } from '../../components/ui';
+import { Button, Card, Modal, Field, StatCard, StatusPill, Table, Loading, ErrorNote, PageHeader, SmsToggle, WhatsAppButton } from '../../components/ui';
 import { formatINR, formatDate, formatAnyDate, periodLabel, todayIST } from '../../lib/format';
 import { tenantTapeMonths } from '../../lib/tape';
 import RecurringPaymentModal from './modals/RecurringPaymentModal';
@@ -97,7 +98,7 @@ function PreviousBalanceModal({ agreementId, current, onClose, onDone }) {
 }
 
 const Section = ({ title, children }) => <Card className="space-y-3"><h2 className="text-lg font-black">{title}</h2>{children}</Card>;
-const Row = ({ k, v }) => <div className="flex justify-between gap-4 py-1"><dt className="font-bold text-muted">{k}</dt><dd className="text-right font-extrabold tabnum">{v}</dd></div>;
+const Row = ({ k, v }) => <div className="flex justify-between gap-4 py-1"><dt className="max-w-[50%] shrink-0 font-bold text-muted">{k}</dt><dd className="min-w-0 text-right font-extrabold tabnum [overflow-wrap:anywhere]">{v}</dd></div>;
 
 export default function AgreementDetailPage() {
   const { id } = useParams();
@@ -115,15 +116,16 @@ export default function AgreementDetailPage() {
   const ended = a.status === 'ENDED';
   const b = a.balances;
   const rupees = (p) => formatINR(p / 100);
-  const currentRate = [...a.rateChanges].reverse().find((r) => r.effectiveFrom <= today.slice(0, 7)) || a.rateChanges[0];
+  const currentRate = [...a.rateChanges].reverse().find((r) => r.effectiveFrom <= String(a.endDate || today).slice(0, 7)) || a.rateChanges[0];
   const done = () => { setModal(null); load(); };
   const label = `${a.unit.name} · ${a.payer.name}`;
   const prev = a.dues.find((d) => d.period === '0000-00');
   // Payments always clear the oldest unpaid month first, so "Mark paid" sits only on that month.
   const left = (d) => Math.round((d.amount - d.paidAmount) * 100) / 100;
   const oldestUnpaid = a.dues.find((d) => left(d) > 0);
+  const movedIn = String(a.startDate).slice(0, 10) <= today; // no payment before that
   // Every month paid: offer the next one, less any credit already held for it.
-  const next = !ended && !oldestUnpaid && a.upcoming[0];
+  const next = !ended && !oldestUnpaid && movedIn && a.upcoming[0];
   const payNext = () => setModal({ pay: { period: next.period, amount: Number(next.amount), paidAmount: b.creditPaise / 100 } });
   // Which months a payment paid (allocations are rebuilt on every change, so this is always current).
   const dueById = new Map(a.dues.map((d) => [d.id, d]));
@@ -132,41 +134,42 @@ export default function AgreementDetailPage() {
       .sort((x, y) => x.d.period.localeCompare(y.d.period))
       .map(({ al, d }) => `${periodLabel(d.period)}${Number(al.amount) < Number(d.amount) ? ` (part, ${formatINR(al.amount)})` : ''}`);
     const extra = Math.round((p.amount - p.allocations.reduce((s, al) => s + Number(al.amount), 0)) * 100) / 100;
-    if (extra > 0) parts.push(`${formatINR(extra)} kept as credit`);
+    if (extra > 0) parts.push(`${formatINR(extra)} ${ended ? 'refunded at move-out' : 'kept as credit'}`);
     return parts.join(', ');
   };
 
   const del = async (p) => {
-    if (!window.confirm('Delete this payment? This cannot be undone.')) return;
+    if (!window.confirm('Delete this payment? You can restore it from Settings → Change history.')) return;
     setActionError('');
     try { await api.deleteRecurringPayment(p.id); await load(); } catch (e) { setActionError(e.message); }
   };
 
   const duesCols = [
-    { key: 'period', header: 'Month', render: (d) => periodLabel(d.period) },
+    { key: 'period', m: 'title', header: 'Month', render: (d) => periodLabel(d.period) },
     { key: 'dueDate', header: 'Due date', render: (d) => formatDate(String(d.dueDate).slice(0, 10)) },
-    { key: 'amount', header: 'Amount', align: 'right', render: (d) => formatINR(d.amount) },
+    { key: 'amount', m: 'amount', header: 'Amount', align: 'right', render: (d) => formatINR(d.amount) },
     { key: 'paid', header: 'Paid', align: 'right', render: (d) => formatINR(d.paidAmount) },
-    { key: 'status', header: 'Status', render: (d) => (
+    { key: 'status', m: 'pill', header: 'Status', render: (d) => (
       <span className="flex items-center gap-2">
         <StatusPill status={dueStatus(d, today)} />
-        {d === oldestUnpaid && <button type="button" onClick={() => setModal({ pay: d })} className="text-sm font-extrabold text-ink underline"
+        {movedIn && d === oldestUnpaid && <button type="button" onClick={() => setModal({ pay: d })} className="text-sm font-extrabold text-ink underline"
           aria-label={`Mark ${periodLabel(d.period)} as paid`}>Mark paid</button>}
       </span>
     ) },
   ];
   const payCols = [
-    { key: 'date', header: 'Date', render: (p) => formatAnyDate(p.paymentDate) },
-    { key: 'amount', header: 'Amount', align: 'right', render: (p) => formatINR(p.amount) },
-    { key: 'method', header: 'Method', render: (p) => METHOD[p.method] || p.method },
-    { key: 'notes', header: 'Notes', render: (p) => <>{p.notes}{monthsOf(p) && <span className="block text-sm font-semibold text-muted">For: {monthsOf(p)}</span>}</> },
+    { key: 'date', m: 'title', header: 'Date', render: (p) => formatAnyDate(p.paymentDate) },
+    { key: 'amount', m: 'amount', header: 'Amount', align: 'right', render: (p) => formatINR(p.amount) },
+    { key: 'method', m: 'plain', header: 'Method', render: (p) => METHOD[p.method] || p.method },
+    { key: 'notes', m: 'plain', header: 'Notes', render: (p) => <>{p.notes}{monthsOf(p) && <span className="block text-sm font-semibold text-muted">For: {monthsOf(p)}</span>}</> },
     { key: 'owe', header: 'Paid to', render: (p) => (p.debtEntry
       ? <Link className="text-ink underline" to={`/owe/${p.debtEntry.creditor.id}`}>{p.debtEntry.creditor.name} ({formatINR(p.debtEntry.amount)})</Link> : '') },
-    { key: 'act', header: '', render: (p) => (p.method === 'ADVANCE' || ended
-      ? <span className="text-sm font-bold text-muted">Locked</span>
-      : <span className="flex gap-2">
+    { key: 'act', m: 'act', header: '', render: (p) => (
+      <span className="flex items-center gap-2">
+        <Link className="btn !px-3 !py-1 text-sm" to={`/print/agreements/${a.id}/payments/${p.id}`}>Receipt</Link>
+        {p.method === 'ADVANCE' || ended ? <span className="text-sm font-bold text-muted">Locked</span> : <>
         <Button className="!px-3 !py-1 text-sm" onClick={() => setModal({ edit: p })}>Edit</Button>
-        <Button className="!px-3 !py-1 text-sm" onClick={() => del(p)}>Delete</Button>
+        <Button className="!px-3 !py-1 text-sm" onClick={() => del(p)}>Delete</Button></>}
       </span>) },
   ];
 
@@ -174,16 +177,18 @@ export default function AgreementDetailPage() {
     <div className="space-y-6">
       <PageHeader title={`${a.unit.name} · ${a.payer.name}`} sub={`${cat.name}${cat.placeLabel ? ` · ${cat.placeLabel}: ${a.unit.place.name}` : ''}${ended ? ` · Ended ${formatAnyDate(a.endDate)}` : ''}`}>
         <Link className="btn" to={`/c/${cat.id}`}>Back</Link>
-        {(!ended || b.unpaidPaise > 0) && <Button onClick={() => setModal('pay')}>+ Record payment</Button>}
+        {movedIn && (!ended || b.unpaidPaise > 0) && <Button onClick={() => setModal('pay')}>+ Record payment</Button>}
+        <WhatsAppButton whatsapp={a.whatsapp} />
+        <Link className="btn" to={`/print/agreements/${a.id}`}>Statement</Link>
         {!ended && <Button variant="secondary" onClick={() => setModal('rent')}>Change rent</Button>}
         <Button variant="secondary" onClick={() => setModal('tenant')}>Edit {cat.payerLabel.toLowerCase()}</Button>
         {!ended && <Button variant="secondary" onClick={() => setModal('prev')}>Previous balance</Button>}
         {!ended && <Button variant="secondary" onClick={() => setModal('billing')}>Billing settings</Button>}
-        {!ended && <Button variant="secondary" onClick={() => setModal('out')}>Move out</Button>}
+        {!ended && <Button variant="secondary" onClick={() => setModal('out')}>{String(a.startDate).slice(0, 10) > today ? 'Cancel move-in' : 'Move out'}</Button>}
       </PageHeader>
       <ErrorNote>{actionError}</ErrorNote>
 
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <div className="stats grid grid-cols-2 gap-4 lg:grid-cols-4">
         <StatCard label="Unpaid" value={rupees(b.unpaidPaise)} tone="partial" />
         <StatCard label="Overdue" value={rupees(b.overduePaise)} tone={b.overduePaise ? 'overdue' : 'neutral'} />
         <StatCard label="Credit" value={rupees(b.creditPaise)} note="Paid ahead" tone="neutral" />
@@ -210,12 +215,12 @@ export default function AgreementDetailPage() {
       </Section>
 
       <Section title="Monthly dues">
-        {oldestUnpaid && <p className="flex flex-wrap items-center gap-3 text-sm font-semibold text-muted sm:hidden">
-          {/* phones: the table's Mark paid sits off-screen in its last column */}
+        {movedIn && oldestUnpaid && <p className="flex flex-wrap items-center gap-3 text-sm font-semibold text-muted sm:hidden">
+          {/* phones: months are stacked cards, so the oldest unpaid one can be far down */}
           <span>Oldest unpaid: <strong className="text-ink">{periodLabel(oldestUnpaid.period)}</strong> · {formatINR(left(oldestUnpaid))} left</span>
           <button type="button" onClick={() => setModal({ pay: oldestUnpaid })} className="font-extrabold text-ink underline">Mark paid</button>
         </p>}
-        <Table columns={duesCols} rows={a.dues} empty="No dues yet." />
+        <PaidFold isPaid={(d) => left(d) <= 0} columns={duesCols} rows={a.dues} empty="No dues yet." />
         {next && <p className="flex flex-wrap items-center gap-3 text-sm font-semibold text-muted">
           <span>Next: <strong className="text-ink">{periodLabel(next.period)}</strong> · due {formatDate(next.dueDate)} · {formatINR(next.amount)}</span>
           <button type="button" onClick={payNext} className="font-extrabold text-ink underline"
@@ -226,26 +231,26 @@ export default function AgreementDetailPage() {
       {a.pastAgreements?.length > 0 && (
         <Section title={`Past tenants on this ${cat.unitLabel.toLowerCase()}`}>
           <Table columns={[
-            { key: 'payer', header: cat.payerLabel, render: (x) => <Link className="font-extrabold text-ink underline" to={`/agreements/${x.id}`}>{x.payer?.name}</Link> },
+            { key: 'payer', m: 'title', header: cat.payerLabel, render: (x) => <Link className="font-extrabold text-ink underline" to={`/agreements/${x.id}`}>{x.payer?.name}</Link> },
             { key: 'start', header: 'From', render: (x) => formatAnyDate(x.startDate) },
             { key: 'end', header: 'To', render: (x) => (x.endDate ? formatAnyDate(x.endDate) : '—') },
-            { key: 'status', header: 'Status', render: (x) => <StatusPill status={x.status} /> },
+            { key: 'status', m: 'amount', header: 'Status', render: (x) => <StatusPill status={x.status} /> },
           ]} rows={a.pastAgreements} />
         </Section>
       )}
       <Section title="Rent history">
         <Table columns={[
-          { key: 'effectiveFrom', header: 'From', render: (r) => periodLabel(r.effectiveFrom) },
-          { key: 'amount', header: 'Monthly amount', align: 'right', render: (r) => formatINR(r.amount) },
+          { key: 'effectiveFrom', m: 'title', header: 'From', render: (r) => periodLabel(r.effectiveFrom) },
+          { key: 'amount', m: 'amount', header: 'Monthly amount', align: 'right', render: (r) => formatINR(r.amount) },
         ]} rows={a.rateChanges} />
       </Section>
       <Section title="Advance">
         {!ended && <div><Button variant="secondary" onClick={() => setModal('adv')}>Add advance received</Button></div>}
         <Table columns={[
-          { key: 'date', header: 'Date', render: (e) => formatAnyDate(e.date) },
-          { key: 'type', header: 'Type', render: (e) => ADV[e.type] || e.type },
-          { key: 'amount', header: 'Amount', align: 'right', render: (e) => formatINR(e.amount) },
-          { key: 'notes', header: 'Notes', render: (e) => e.notes || '' },
+          { key: 'date', m: 'plain', header: 'Date', render: (e) => formatAnyDate(e.date) },
+          { key: 'type', m: 'title', header: 'Type', render: (e) => ADV[e.type] || e.type },
+          { key: 'amount', m: 'amount', header: 'Amount', align: 'right', render: (e) => formatINR(e.amount) },
+          { key: 'notes', m: 'plain', header: 'Notes', render: (e) => e.notes || '' },
         ]} rows={a.advances} empty="No advance recorded." />
       </Section>
 

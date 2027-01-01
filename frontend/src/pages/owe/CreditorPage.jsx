@@ -50,8 +50,8 @@ export default function CreditorPage() {
     setActionError('');
     try { await fn(); } catch (e) { setActionError(e.message); }
   };
-  const delEntry = (e) => act('Delete this line? This cannot be undone.', async () => { await api.deleteDebtEntry(e.id); await load(); });
-  const delPerson = () => act(`Delete ${c.name} and their whole log? Rent payments stay as they are.`,
+  const delEntry = (e) => act('Delete this line? You can restore it from Settings → Change history.', async () => { await api.deleteDebtEntry(e.id); await load(); });
+  const delPerson = () => act(`Delete ${c.name} and their whole log? Rent payments stay as they are. You can restore it from Settings → Change history.`,
     async () => { await api.deleteCreditor(c.id); navigate('/owe'); });
 
   return (
@@ -63,7 +63,7 @@ export default function CreditorPage() {
       </PageHeader>
       <ErrorNote>{actionError}</ErrorNote>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+      <div className="stats grid grid-cols-2 gap-4 sm:grid-cols-3">
         <StatCard label="Borrowed" value={formatINR(c.borrowed)} tone="neutral" />
         <StatCard label="Repaid" value={formatINR(c.repaid)} tone="paid" />
         <StatCard label="Left" value={formatINR(c.left)} tone={c.left > 0 ? 'overdue' : 'paid'} />
@@ -73,18 +73,18 @@ export default function CreditorPage() {
       <Card className="space-y-3">
         <h2 className="text-lg font-black">Log</h2>
         <Table columns={[
-          { key: 'date', header: 'Date', render: (e) => formatAnyDate(e.date) },
-          { key: 'amount', header: 'Amount', align: 'right', render: (e) => (e.type === 'REPAID' ? `− ${formatINR(e.amount)}` : `+ ${formatINR(e.amount)}`) },
-          { key: 'message', header: 'What', render: (e) => (e.agreementId
+          { key: 'date', m: 'plain', header: 'Date', render: (e) => formatAnyDate(e.date) },
+          { key: 'amount', m: 'amount', header: 'Amount', align: 'right', render: (e) => (e.type === 'REPAID' ? `− ${formatINR(e.amount)}` : `+ ${formatINR(e.amount)}`) },
+          { key: 'message', m: 'title', header: 'What', render: (e) => (e.agreementId
             ? <Link className="text-ink underline" to={`/agreements/${e.agreementId}`}>{e.message}</Link> : e.message) },
-          { key: 'notes', header: 'Notes', render: (e) => e.notes || '' },
-          { key: 'act', header: '', render: (e) => (e.agreementId
+          { key: 'notes', m: 'plain', header: 'Notes', render: (e) => e.notes || '' },
+          { key: 'act', m: 'act', header: '', render: (e) => (e.agreementId
             ? <span className="text-sm font-bold text-muted">From rent</span>
             : <Button className="!px-3 !py-1 text-sm" onClick={() => delEntry(e)}>Delete</Button>) },
         ]} rows={c.entries} />
       </Card>
 
-      <div><Button variant="secondary" onClick={delPerson}>Delete {c.name}</Button></div>
+      <div><Button variant="secondary" className="[overflow-wrap:anywhere]" onClick={delPerson}>Delete {c.name}</Button></div>
 
       {modal && <EntryModal creditorId={c.id} type={modal} onClose={() => setModal(null)} onDone={() => { setModal(null); load(); }} />}
     </div>

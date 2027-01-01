@@ -23,7 +23,7 @@ async function me(req, res) {
       out.push({
         categoryName: cat.name, placeName: cat.placeLabel ? a.unit.place.name : null, unitName: a.unit.name,
         labels: { place: cat.placeLabel, unit: cat.unitLabel, payer: cat.payerLabel },
-        amount: currentRate(a.rateChanges), dueDay: a.dueDay, status: a.status,
+        amount: currentRate(a.rateChanges, a.endDate ? toDateOnly(a.endDate) : undefined), dueDay: a.dueDay, status: a.status,
         startDate: toDateOnly(a.startDate), endDate: a.endDate ? toDateOnly(a.endDate) : null,
         dues: fresh.map((d) => ({ period: d.period, dueDate: toDateOnly(d.dueDate), amount: d.amount, paidAmount: d.paidAmount, status: d.status })),
         payments: a.payments.map((p) => ({ paymentDate: toDateOnly(p.paymentDate), amount: p.amount, method: p.method })),

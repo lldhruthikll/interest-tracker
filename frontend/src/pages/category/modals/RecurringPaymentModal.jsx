@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../../api/client';
 import { Button, Modal, Field, Select, ErrorNote } from '../../../components/ui';
 import { formatINR, todayIST } from '../../../lib/format';
@@ -30,19 +30,22 @@ export default function RecurringPaymentModal({ open, agreements = [], agreement
   const owed = creditors.filter((c) => c.left > 0 || c.id === linked?.creditorId);
   const chosen = owed.find((c) => String(c.id) === credId);
   const leftBefore = chosen ? chosen.left + (chosen.id === linked?.creditorId ? Number(linked.amount) : 0) : 0;
-  const passOn = chosen ? Math.min(Number(f.amount) || 0, leftBefore) : 0;
-  const pickYes = () => { setRepay('yes'); if (!credId) setCredId(owed[0] ? String(owed[0].id) : 'new'); };
+  // an edit that leaves the amount and the person alone leaves what was passed on alone too (as the server does)
+  const same = chosen && chosen.id === linked?.creditorId && Number(f.amount) === Number(payment.amount);
+  const passOn = same ? Number(linked.amount) : chosen ? Math.min(Number(f.amount) || 0, leftBefore) : 0;
+  const answered = useRef(false); // a late suggestion must not change what was picked here
+  const pickYes = () => { answered.current = true; setRepay('yes'); if (!credId) setCredId(owed[0] ? String(owed[0].id) : 'new'); };
   const shown = useMemo(() => agreements.filter((a) => a.label.toLowerCase().includes(q.toLowerCase()) || String(a.id) === agId), [agreements, q, agId]);
   const current = agreement || agreements.find((a) => String(a.id) === String(agId));
   const [fetched, setFetched] = useState(null);
   useEffect(() => {
-    setFetched(null);
+    setFetched(null); answered.current = false;
     if (unpaid != null || !agId) return undefined;
     let live = true;
     api.getAgreement(agId).then((a) => {
       if (!live) return;
       setFetched(a.balances.unpaidPaise / 100);
-      if (!payment) { setRepay(a.suggestedCreditorId ? 'yes' : 'no'); setCredId(String(a.suggestedCreditorId ?? '')); }
+      if (!payment && !answered.current) { setRepay(a.suggestedCreditorId ? 'yes' : 'no'); setCredId(String(a.suggestedCreditorId ?? '')); }
     }).catch(() => {});
     return () => { live = false; };
   }, [agId, unpaid]);
@@ -58,6 +61,11 @@ export default function RecurringPaymentModal({ open, agreements = [], agreement
         ? { newCreditor: { name: newC.name.trim(), phone: newC.phone.trim() || null, amount: newC.amount } }
         : { creditorId: Number(credId) };
       const body = { amount: f.amount, paymentDate: f.paymentDate, method: f.method, notes: f.notes.trim(), repayTo };
+      if (payment) { // only what was changed here: another tab may have corrected the rest since
+        const was = { amount: Number(payment.amount), paymentDate: String(payment.paymentDate).slice(0, 10), method: payment.method, notes: payment.notes || '' };
+        for (const k of Object.keys(was)) if ((k === 'amount' ? Number(body[k]) : body[k]) === was[k]) delete body[k];
+        if ((repayTo ? repayTo.creditorId : null) === (linked?.creditorId ?? null)) delete body.repayTo;
+      }
       onDone(payment ? await api.updateRecurringPayment(payment.id, body) : await api.createRecurringPayment({ ...body, agreementId: Number(agId) }));
     } catch (err) { setError(err.message); } finally { setBusy(false); }
   };
@@ -74,7 +82,7 @@ export default function RecurringPaymentModal({ open, agreements = [], agreement
             </Select>
           </>
         )}
-        {unpaidNow != null && <p className="glass-in rounded-2xl px-4 py-3 text-sm font-bold tabnum">Unpaid before this payment: {formatINR(unpaidNow)}</p>}
+        {unpaidNow != null && !payment && <p className="glass-in rounded-2xl px-4 py-3 text-sm font-bold tabnum">Unpaid before this payment: {formatINR(unpaidNow)}</p>}
         {months && <>
           <MarkPaidTape months={months} amount={f.amount} onAmount={(a) => setF((x) => ({ ...x, amount: String(a) }))} step={stepFor(months[0].due)} />
           <p className="text-sm font-bold text-muted" aria-live="polite">{describe(months, f.amount)}</p>
@@ -89,12 +97,12 @@ export default function RecurringPaymentModal({ open, agreements = [], agreement
           <div className="space-y-3">
             <p className="font-extrabold">Paid to someone you owe?</p>
             <div className="flex gap-2">
-              <Button variant={repay === 'no' ? 'primary' : 'secondary'} className="!px-4 !py-1.5 text-sm" onClick={() => setRepay('no')}>No</Button>
+              <Button variant={repay === 'no' ? 'primary' : 'secondary'} className="!px-4 !py-1.5 text-sm" onClick={() => { answered.current = true; setRepay('no'); }}>No</Button>
               <Button variant={repay === 'yes' ? 'primary' : 'secondary'} className="!px-4 !py-1.5 text-sm" onClick={pickYes}>Yes</Button>
             </div>
             {repay === 'yes' && (
               <>
-                <Select label="Paid to" value={credId} onChange={(e) => setCredId(e.target.value)}>
+                <Select label="Paid to" value={credId} onChange={(e) => { answered.current = true; setCredId(e.target.value); }}>
                   {owed.map((c) => <option key={c.id} value={c.id}>{c.name} · {formatINR(c.left)} left</option>)}
                   <option value="new">+ New person I owe…</option>
                 </Select>
